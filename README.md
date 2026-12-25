@@ -1,6 +1,6 @@
-# 墨水阅读 · 桌面端（终端风深色）
+# 墨水阅读 · 桌面端
 
-纯 Java 17 + Swing 零第三方依赖的桌面小说阅读器，**终端 / TUI 风格深色主题**；与安卓端《墨水阅读》**同协议局域网同步**，可双向合并阅读进度、分组、书签并互传缺失的 TXT / EPUB。
+纯 Java 17 + Swing 零第三方依赖的桌面小说阅读器，**终端 / TUI 风格界面**，默认浅色（白底，与系统标题栏一致），可一键切换深色终端风；与安卓端《墨水阅读》**同协议局域网同步**，可双向合并阅读进度、分组、书签并互传缺失的 TXT / EPUB。
 
 ## 构建与运行
 ```bash
@@ -60,11 +60,12 @@ cd ~/workspace/eink-reader-desktop
 - **TXT 编码**：UTF-8 / UTF-16 BOM / GB18030 自动识别；64MB 上限。
 - **EPUB**：纯 Java 解析（container.xml → OPF → spine → xhtml 转纯文本，目录读 ncx/nav）；直接复用安卓端 `EpubLoader`。
 - **字体**：默认自动选本机「文泉驿等宽微米黑」；`设置 → 选择字体…` 列出可用中文字体并逐条中文预览；`导入字体文件…` 支持 `.ttf/.otf/.ttc`（复制到 `~/.config/eink-reader/fonts/`）。
-- **主题**：默认深色终端风（`#0b0f14` 底 / `#c9d1d9` 字 / `#39c5cf` 强调 / `#7ee787` 成功）；可切「纸张白底」浅色主题。
+- **主题**：默认浅色白底（`#ffffff` 底 / `#1f2328` 字 / `#0969da` 强调）；设置里可一键切「深色终端风」（`#1c2128` 底 / `#d0d7e2` 字 / `#4cc9d6` 强调 / `#7ee787` 成功），全局实时生效并保存到 `settings.json`。
 - **同步**（与安卓端完全同协议，安卓端无需改动）：
   - UDP `45871` 广播发现（`EINKREADER_DISCOVER/1`）+ HTTP `45872`（自动顺延端口）
   - 端点：`GET /ping`、`GET/POST /progress`、`POST /sync`、`GET/POST /book`
-  - 同一 Wi-Fi：一端点「开启共享」，另一端「发现设备并同步…」→ 合并进度（`lastRead` 新者胜出，书签取并集，分组同步）并互传缺失 TXT/EPUB
+  - 同一 Wi-Fi：一端点「开启共享」，另一端「发现设备并同步…」→ 合并进度（`lastRead` 新者胜出，书签取并集）并互传缺失 TXT/EPUB
+  - 分组同步：`groupAt`（分组最后修改时间戳）随 `progress.json` 同步；两端都有 `groupAt` 时按较新者胜出（支持清空分组），对旧版对端（无 `groupAt`）按「远端非空且本地未分组或阅读更新」兼容合并
   - 文件同步：`<书库>/progress.json`（schema 1，与安卓端 `SyncStore` 同格式），可直接用 Syncthing/网盘同步；启动、打开书、退出阅读、关闭窗口时自动导入合并/导出
   - 设置浮层里提供「开启共享」「发现设备并同步…」「导出进度」「从文件导入合并」
 
@@ -79,7 +80,7 @@ TerminalList.java  自绘终端风列表（键盘/鼠标/滚轮/内部滚动）
 Overlay.java       浮层容器（暗化背景、居中卡片、Esc 关闭）
 SettingsPanel.java 设置/字体选择/文本输入浮层
 SyncControls.java  同步操作区（共享/发现/导入导出）
-Theme.java         终端风配色与字体
+Theme.java         主题配色（浅色白底 / 深色终端风，全局实时切换）
 Ui.java            扁平按钮、输入框、深色滚动条
 Fonts.java         中文字体自动选择、导入字体
 Chrome.java        标题栏/状态栏/省略号等公共绘制
@@ -102,8 +103,9 @@ mkdir -p /tmp/dtest/out
 /home/zhangtao/jdk17/bin/java -Djava.awt.headless=true -cp build/classes:/tmp/dtest/out dev.zht.einkreader.CoreTest
 /home/zhangtao/jdk17/bin/java -Djava.awt.headless=true -cp build/classes:/tmp/dtest/out dev.zht.einkreader.BookTransferTest
 ```
-覆盖：扫描/章节切分/分页偏移映射、progress.json 字段与合并（进度/书签并集/分组）、`/ping` `/progress` `/sync` `/book` 协议、上传落盘与下载一致性、非书籍文件拒绝（404）。
+覆盖：扫描/章节切分/分页偏移映射、progress.json 字段与合并（进度/书签并集）、`/ping` `/progress` `/sync` `/book` 协议、上传落盘与下载一致性、非书籍文件拒绝（404）；`GroupSyncTest` 覆盖分组 `groupAt` 时间戳合并、清空分组、旧版对端兼容。
 
 ## 备注
 - 打包 `dist/eink-reader.jar` 约 190 KB，运行时内存约 100 MB 量级；翻页整页重绘实测 <1.5 ms/帧。
-- 安卓端保持原样即可互通（同 UDP 端口 45871 / HTTP 45872，同 JSON 字段）。
+- 安卓端 v1.7.2 起同样带 `groupAt`，两边分组双向同步；旧版安卓端仍可互通（无 `groupAt` 走兼容分支）。
+- 同 UDP 端口 45871 / HTTP 45872，同 JSON 字段（新增 `groupAt`，旧端忽略即可）。

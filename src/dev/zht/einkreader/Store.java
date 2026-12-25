@@ -150,9 +150,9 @@ final class Store {
     static boolean indent() { return Json.b(SETTINGS, "indent", true); }
     static void setIndent(boolean v) { put("indent", v); }
 
-    /** 阅读主题：true=深色终端风（默认），false=白色纸张 */
-    static boolean darkReader() { return Json.b(SETTINGS, "darkReader", true); }
-    static void setDarkReader(boolean v) { put("darkReader", v); }
+    /** 全局主题：true=深色终端风，false=白底浅色（默认，与系统浅色标题栏一致） */
+    static boolean darkTheme() { return Json.b(SETTINGS, "darkReader", false); }
+    static void setDarkTheme(boolean v) { put("darkReader", v); }
 
     static String fontKey() { return Json.str(SETTINGS, "fontKey", ""); }
     static void setFontKey(String v) { put("fontKey", v == null ? "" : v); }

@@ -62,6 +62,7 @@ final class ShelfStore {
         b.chars = Math.max(0, Json.i(o, "chars", 0));
         b.lastRead = Json.l(o, "lastRead", 0);
         b.group = Json.str(o, "group", "");
+        b.groupAt = Json.l(o, "groupAt", 0);
         b.bookmarks = bmFromJson(Json.arr(o.get("bookmarks")));
         return b;
     }
@@ -137,6 +138,7 @@ final class ShelfStore {
         o.put("chars", b.chars);
         o.put("lastRead", b.lastRead);
         o.put("group", b.group == null ? "" : b.group);
+        o.put("groupAt", b.groupAt);
         o.put("bookmarks", new ArrayList<Object>(b.bookmarks));
         return o;
     }
@@ -158,6 +160,7 @@ final class ShelfStore {
             int rChars = Json.i(o, "chars", 0);
             long rLastRead = Json.l(o, "lastRead", 0);
             String rGroup = Json.str(o, "group", "");
+            long rGroupAt = Json.l(o, "groupAt", 0);
             List<Integer> rBm = bmFromJson(Json.arr(o.get("bookmarks")));
             if (rPath.isEmpty()) continue;
 
@@ -173,7 +176,8 @@ final class ShelfStore {
             boolean fallbackNew = false;
             if (local != null) {
                 boolean upd = false;
-                if (rLastRead > local.lastRead) {
+                long oldLocalLastRead = local.lastRead;
+                if (rLastRead > oldLocalLastRead) {
                     boolean sameShape = local.chars == 0 || rChars == 0 || local.chars == rChars;
                     if (sameShape) {
                         local.offset = Math.max(0, Math.min(rOffset, rChars > 0 ? rChars : rOffset));
@@ -197,12 +201,21 @@ final class ShelfStore {
                         upd = true;
                     }
                 }
-                if (rGroup != null && !rGroup.isEmpty()
-                        && (local.group == null || local.group.isEmpty() || rLastRead > local.lastRead)) {
-                    if (!rGroup.equals(local.group)) {
+                // 分组同步：
+                // 1) 远端带 groupAt（新版，含安卓端）：按分组修改时间取较新的一方（允许清空分组）
+                // 2) 远端不带 groupAt（旧版安卓端）：远端非空且本地未改过分组、或远端在我改分组后读过
+                String localGroup = local.group == null ? "" : local.group;
+                boolean groupDiff = !rGroup.equals(localGroup);
+                if (rGroupAt > 0) {
+                    if (rGroupAt > local.groupAt && groupDiff) {
                         local.group = rGroup;
+                        local.groupAt = rGroupAt;
                         upd = true;
                     }
+                } else if (!rGroup.isEmpty() && groupDiff
+                        && (local.groupAt == 0 || rLastRead > local.groupAt)) {
+                    local.group = rGroup;
+                    upd = true;
                 }
                 if (upd) changed++;
             } else if (new File(rPath).isFile()) {
@@ -210,7 +223,8 @@ final class ShelfStore {
                 nb.offset = Math.max(0, rOffset);
                 nb.chars = Math.max(0, rChars);
                 nb.lastRead = rLastRead;
-                nb.group = rGroup;
+                nb.group = rGroup == null ? "" : rGroup;
+                nb.groupAt = rGroupAt;
                 nb.bookmarks = new ArrayList<>(rBm);
                 BOOKS.add(nb);
                 changed++;
@@ -296,7 +310,10 @@ final class ShelfStore {
         Book b = find(path);
         if (b == null) return;
         b.group = group == null ? "" : group.trim();
+        b.groupAt = System.currentTimeMillis();
         save();
+        // 立即写入 progress.json，便于文件夹同步/随时共享
+        SyncStore.export();
     }
 
     static synchronized List<Integer> bookmarks(String path) {

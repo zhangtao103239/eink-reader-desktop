@@ -34,7 +34,6 @@ final class PageView extends JComponent {
     private int chapterIdx = 0;
     private String chapterTitle = "";
     private String footerRight = "";
-    private boolean dark = true;
     private Font font;
     private int marginL = 48, marginR = 48, marginTop = 44, marginBottom = 28;
     private int footerHeight = 34;
@@ -49,7 +48,7 @@ final class PageView extends JComponent {
 
     PageView() {
         setOpaque(true);
-        setBackground(Theme.BG);
+        Ui.bg(this, "bg");
         setFocusable(true);
         setPreferredSize(new Dimension(820, 620));
 
@@ -133,8 +132,7 @@ final class PageView extends JComponent {
     private void fireNext() { if (listener != null) listener.onNext(); }
     private void firePrev() { if (listener != null) listener.onPrev(); }
 
-    void setStyle(boolean dark, Font font, int marginL, int marginR, int marginTop, int marginBottom) {
-        this.dark = dark;
+    void setStyle(Font font, int marginL, int marginR, int marginTop, int marginBottom) {
         this.font = font;
         this.marginL = marginL;
         this.marginR = marginR;
@@ -155,8 +153,6 @@ final class PageView extends JComponent {
         this.lineHeight = pl == null ? 30 : pl.lineHeight;
         repaint();
     }
-
-    boolean isDark() { return dark; }
 
     int footerHeight() { return footerHeight; }
 
@@ -180,7 +176,7 @@ final class PageView extends JComponent {
         g2.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
         g2.setRenderingHint(RenderingHints.KEY_FRACTIONALMETRICS, RenderingHints.VALUE_FRACTIONALMETRICS_OFF);
         int w = getWidth(), h = getHeight();
-        g2.setColor(Theme.bg(dark));
+        g2.setColor(Theme.BG);
         g2.fillRect(0, 0, w, h);
         if (layout == null || font == null) { g2.dispose(); return; }
 
@@ -195,14 +191,14 @@ final class PageView extends JComponent {
         int lastLine = Math.min(layout.lines.size(), firstLine + layout.pageLines);
         int clipBottom = contentTop + Math.min(contentH, layout.pageLines * layout.lineHeight);
 
-        g2.setColor(Theme.fg(dark));
+        g2.setColor(Theme.FG);
         g2.setFont(font);
         g2.setClip(contentLeft, contentTop, contentW, clipBottom - contentTop);
         float baseline = contentTop + layout.ascent;
         for (int i = firstLine; i < lastLine; i++) {
             Paginator.Line ln = layout.lines.get(i);
             float y = baseline + (i - firstLine) * layout.lineHeight;
-            Color c = ln.heading ? Theme.title(dark) : Theme.fg(dark);
+            Color c = ln.heading ? Theme.TITLE : Theme.FG;
             g2.setColor(c);
             ln.layout.draw(g2, contentLeft, y);
         }
@@ -212,13 +208,13 @@ final class PageView extends JComponent {
         int fy = h - marginBottom - Math.round(footerHeight * 0.28f);
         g2.setFont(Theme.ui(Math.max(12, Math.round(font.getSize() * 0.55f))));
         FontMetrics fm = g2.getFontMetrics();
-        g2.setColor(Theme.border(dark));
+        g2.setColor(Theme.BORDER);
         g2.drawLine(contentLeft, fy - fm.getAscent() - 6, contentLeft + contentW, fy - fm.getAscent() - 6);
-        g2.setColor(Theme.dim(dark));
+        g2.setColor(Theme.FG_DIM);
         String left = chapterTitle;
         int rightW = fm.stringWidth(footerRight);
         g2.drawString(Chrome.ellipsize(left, fm, Math.max(40, contentW - rightW - 20)), contentLeft, fy);
-        g2.setColor(Theme.accent(dark));
+        g2.setColor(Theme.ACCENT);
         g2.drawString(footerRight, contentLeft + contentW - rightW, fy);
         g2.dispose();
     }

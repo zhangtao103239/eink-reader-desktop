@@ -57,7 +57,7 @@ final class TerminalList<T> extends JComponent implements Scrollable {
 
     TerminalList() {
         setOpaque(true);
-        setBackground(Theme.BG);
+        Ui.bg(this, "bg");
         setFocusable(true);
         TerminalList<T> self = this;
         MouseAdapter ma = new MouseAdapter() {

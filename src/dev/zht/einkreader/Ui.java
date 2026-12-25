@@ -25,6 +25,19 @@ import java.awt.event.MouseWheelEvent;
 final class Ui {
     private Ui() {}
 
+    /** 给组件打主题标签，切换主题时自动刷新 */
+    static <T extends JComponent> T bg(T c, String kind) {
+        c.putClientProperty("th.bg", kind);
+        c.setBackground(Theme.colorOf(kind));
+        return c;
+    }
+
+    static <T extends JComponent> T fg(T c, String kind) {
+        c.putClientProperty("th.fg", kind);
+        c.setForeground(Theme.colorOf(kind));
+        return c;
+    }
+
     /** 扁平终端风按钮 */
     static final class Btn extends JButton {
         private boolean hover;
@@ -39,7 +52,7 @@ final class Ui {
             setRolloverEnabled(false);
             setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
             setFont(Theme.ui(14));
-            setForeground(Theme.FG);
+            fg(this, "fg");
             setMargin(new java.awt.Insets(0, 0, 0, 0));
             addMouseListener(new MouseAdapter() {
                 @Override public void mouseEntered(MouseEvent e) { hover = true; repaint(); }
@@ -102,8 +115,8 @@ final class Ui {
 
     static JTextField field(String placeholder, int cols) {
         JTextField f = new JTextField(cols);
-        f.setBackground(Theme.PANEL);
-        f.setForeground(Theme.TITLE);
+        bg(f, "panel");
+        fg(f, "title");
         f.setCaretColor(Theme.ACCENT);
         f.setSelectionColor(Theme.ACCENT);
         f.setSelectedTextColor(Theme.BG);
@@ -124,7 +137,7 @@ final class Ui {
         sp.setBorder(BorderFactory.createEmptyBorder());
         sp.setOpaque(false);
         sp.getViewport().setOpaque(true);
-        sp.getViewport().setBackground(Theme.BG);
+        bg(sp.getViewport(), "bg");
         sp.setVerticalScrollBarPolicy(JScrollPane.VERTICAL_SCROLLBAR_NEVER);
         sp.setHorizontalScrollBarPolicy(JScrollPane.HORIZONTAL_SCROLLBAR_NEVER);
         sp.getVerticalScrollBar().setUI(new BasicScrollBarUI() {

@@ -34,19 +34,19 @@ final class Overlay extends JPanel {
         super(null);
         setOpaque(false);
         setVisible(false);
-        card.setBackground(Theme.BG);
+        Ui.bg(card, "bg");
         card.setBorder(BorderFactory.createLineBorder(Theme.BORDER));
         titleLabel.setFont(Theme.uiBold(17));
-        titleLabel.setForeground(Theme.ACCENT);
+        Ui.fg(titleLabel, "accent");
         titleLabel.setBorder(BorderFactory.createEmptyBorder(8, 14, 2, 10));
         hintLabel.setFont(Theme.ui(13));
-        hintLabel.setForeground(Theme.FG_DIM);
+        Ui.fg(hintLabel, "dim");
         hintLabel.setBorder(BorderFactory.createEmptyBorder(0, 14, 8, 10));
         JPanel titleRow = new JPanel(new BorderLayout());
-        titleRow.setBackground(Theme.PANEL);
+        Ui.bg(titleRow, "panel");
         titleRow.add(titleLabel, BorderLayout.WEST);
         JPanel closeRow = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 4));
-        closeRow.setBackground(Theme.PANEL);
+        Ui.bg(closeRow, "panel");
         closeRow.add(Ui.btn("关闭 ESC", new Runnable() {
             @Override public void run() { close(); }
         }));
@@ -56,11 +56,11 @@ final class Overlay extends JPanel {
         header.add(titleRow, BorderLayout.NORTH);
         header.add(hintLabel, BorderLayout.SOUTH);
         JPanel line = new JPanel();
-        line.setBackground(Theme.BORDER);
+        Ui.bg(line, "border");
         line.setPreferredSize(new Dimension(1, 1));
         header.add(line, BorderLayout.CENTER);
 
-        body.setBackground(Theme.BG);
+        Ui.bg(body, "bg");
         card.add(header, BorderLayout.NORTH);
         card.add(body, BorderLayout.CENTER);
         add(card);

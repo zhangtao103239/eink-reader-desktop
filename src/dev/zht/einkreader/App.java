@@ -5,7 +5,7 @@ import javax.swing.SwingUtilities;
 import javax.swing.UIManager;
 import java.awt.Color;
 
-/** 桌面端入口：墨水阅读（终端风深色） */
+/** 桌面端入口：墨水阅读 */
 public final class App {
     private App() {}
 
@@ -27,6 +27,7 @@ public final class App {
         SwingUtilities.invokeLater(new Runnable() {
             @Override public void run() {
                 Store.init();
+                Theme.apply(Store.darkTheme());
                 ShelfStore.init();
                 // 启动时合并 progress.json（与安卓端同文件）
                 SyncStore.importFromFile();

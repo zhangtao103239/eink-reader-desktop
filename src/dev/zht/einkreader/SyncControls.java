@@ -29,12 +29,12 @@ final class SyncControls {
     static JComponent create(final Host host) {
         final JPanel p = new JPanel();
         p.setLayout(new BoxLayout(p, BoxLayout.Y_AXIS));
-        p.setBackground(Theme.BG);
+        Ui.bg(p, "bg");
         p.setAlignmentX(JComponent.LEFT_ALIGNMENT);
 
         final JLabel status = new JLabel();
         status.setFont(Theme.ui(13));
-        status.setForeground(Theme.FG_DIM);
+        Ui.fg(status, "dim");
         status.setAlignmentX(JComponent.LEFT_ALIGNMENT);
 
         final Ui.Btn shareBtn = new Ui.Btn("");
@@ -43,12 +43,12 @@ final class SyncControls {
                 if (LanSync.isRunning()) {
                     status.setText(wrap("本机共享中：" + LanSync.localIp() + ":" + LanSync.activePort()
                             + "（保持程序运行，同一 Wi-Fi 的安卓端可发现并同步）"));
-                    status.setForeground(Theme.GREEN);
+                    Ui.fg(status, "green");
                     shareBtn.setText("关闭共享");
                 } else {
                     status.setText(wrap("未开启共享。电脑和手机连同一 Wi-Fi：电脑开启共享后手机点「发现并同步」；"
                             + "或手机开启共享后电脑点「发现并同步」。也可用 Syncthing 同步 progress.json。"));
-                    status.setForeground(Theme.FG_DIM);
+                    Ui.fg(status, "dim");
                     shareBtn.setText("开启共享");
                 }
             }
@@ -62,7 +62,7 @@ final class SyncControls {
                 String addr = LanSync.start();
                 if (addr == null) {
                     status.setText("开启共享失败（端口被占用？）");
-                    status.setForeground(Theme.RED);
+                    Ui.fg(status, "red");
                     return;
                 }
             }
@@ -72,7 +72,7 @@ final class SyncControls {
         });
 
         JPanel row1 = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 2));
-        row1.setBackground(Theme.BG);
+        Ui.bg(row1, "bg");
         row1.setAlignmentX(JComponent.LEFT_ALIGNMENT);
         row1.add(shareBtn);
         row1.add(Ui.btn("发现设备并同步…", new Runnable() {
@@ -84,18 +84,18 @@ final class SyncControls {
         p.add(Box.createVerticalStrut(4));
         JLabel fileLabel = new JLabel("同步文件：" + SyncStore.displayPath());
         fileLabel.setFont(Theme.ui(13));
-        fileLabel.setForeground(Theme.FG_DIM);
+        Ui.fg(fileLabel, "dim");
         fileLabel.setAlignmentX(JComponent.LEFT_ALIGNMENT);
         p.add(fileLabel);
 
         JPanel row2 = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 2));
-        row2.setBackground(Theme.BG);
+        Ui.bg(row2, "bg");
         row2.setAlignmentX(JComponent.LEFT_ALIGNMENT);
         row2.add(Ui.btn("导出进度", new Runnable() {
             @Override public void run() {
                 int n = SyncStore.export();
                 status.setText(n >= 0 ? "已导出 " + n + " 本到 progress.json" : "导出失败");
-                status.setForeground(n >= 0 ? Theme.GREEN : Theme.RED);
+                Ui.fg(status, n >= 0 ? "green" : "red");
             }
         }));
         row2.add(Ui.btn("从文件导入合并", new Runnable() {
@@ -103,11 +103,11 @@ final class SyncControls {
                 int n = SyncStore.importFromFile();
                 if (n >= 0) {
                     status.setText(wrap("已合并 " + n + " 本进度"));
-                    status.setForeground(Theme.GREEN);
+                    Ui.fg(status, "green");
                     host.refreshShelf();
                 } else {
                     status.setText(wrap("没有找到可导入的 progress.json"));
-                    status.setForeground(Theme.YELLOW);
+                    Ui.fg(status, "yellow");
                 }
             }
         }));
@@ -117,7 +117,7 @@ final class SyncControls {
 
     private static void discoverAndSync(final Host host, final JLabel status) {
         status.setText(wrap("正在局域网内发现设备…"));
-        status.setForeground(Theme.YELLOW);
+        Ui.fg(status, "yellow");
         new Thread(new Runnable() {
             @Override public void run() {
                 final List<LanSync.Device> devs = LanSync.discover(2600);
@@ -125,7 +125,7 @@ final class SyncControls {
                     @Override public void run() {
                         if (devs.isEmpty()) {
                             status.setText(wrap("未发现设备：确认同一 Wi-Fi、对方已开启共享、路由器未开 AP 隔离"));
-                            status.setForeground(Theme.YELLOW);
+                            Ui.fg(status, "yellow");
                             return;
                         }
                         if (devs.size() == 1) {
@@ -137,10 +137,10 @@ final class SyncControls {
                             sb.append("<br>  ").append(i + 1).append(". ").append(devs.get(i));
                         }
                         status.setText(wrap(sb.toString()));
-                        status.setForeground(Theme.ACCENT);
+                        Ui.fg(status, "accent");
                         JPanel list = new JPanel();
                         list.setLayout(new BoxLayout(list, BoxLayout.Y_AXIS));
-                        list.setBackground(Theme.BG);
+                        Ui.bg(list, "bg");
                         list.setBorder(BorderFactory.createEmptyBorder(10, 12, 10, 12));
                         for (int i = 0; i < devs.size(); i++) {
                             final LanSync.Device d = devs.get(i);
@@ -160,14 +160,14 @@ final class SyncControls {
 
     private static void runSync(final LanSync.Device dev, final Host host, final JLabel status) {
         status.setText(wrap("正在与 " + dev.name + " 同步…"));
-        status.setForeground(Theme.YELLOW);
+        Ui.fg(status, "yellow");
         new Thread(new Runnable() {
             @Override public void run() {
                 final LanSync.SyncResult r = LanSync.syncWith(dev);
                 SwingUtilities.invokeLater(new Runnable() {
                     @Override public void run() {
                         status.setText(wrap(r.message));
-                        status.setForeground(r.ok ? Theme.GREEN : Theme.RED);
+                        Ui.fg(status, r.ok ? "green" : "red");
                         host.refreshShelf();
                     }
                 });

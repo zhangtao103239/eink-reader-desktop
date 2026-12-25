@@ -79,7 +79,7 @@ final class ReaderFrame extends JFrame implements PageView.Listener, Overlay.Hos
 
     private void buildUi() {
         layers = new JLayeredPane();
-        layers.setBackground(Theme.BG);
+        Ui.bg(layers, "bg");
         layers.setOpaque(true);
 
         pageView = new PageView();
@@ -88,7 +88,7 @@ final class ReaderFrame extends JFrame implements PageView.Listener, Overlay.Hos
 
         // 底部工具栏（默认隐藏）
         toolbar = new JPanel(new FlowLayout(FlowLayout.CENTER, 4, 4));
-        toolbar.setBackground(Theme.PANEL);
+        Ui.bg(toolbar, "panel");
         toolbar.setBorder(BorderFactory.createMatteBorder(1, 0, 0, 0, Theme.BORDER));
         toolbar.add(Ui.accentBtn("目录 T", new Runnable() { @Override public void run() { showPanel(TAB_TOC); } }));
         toolbar.add(Ui.btn("书签 B", new Runnable() { @Override public void run() { toggleBookmarkHere(); } }));
@@ -104,9 +104,9 @@ final class ReaderFrame extends JFrame implements PageView.Listener, Overlay.Hos
         // 加载提示
         loading = new JLabel("正在加载…", JLabel.CENTER);
         loading.setFont(Theme.ui(18));
-        loading.setForeground(Theme.FG);
+        Ui.fg(loading, "fg");
         loading.setOpaque(true);
-        loading.setBackground(Theme.BG);
+        Ui.bg(loading, "bg");
         layers.add(loading, JLayeredPane.MODAL_LAYER);
 
         overlay = new Overlay();
@@ -252,12 +252,9 @@ final class ReaderFrame extends JFrame implements PageView.Listener, Overlay.Hos
     }
 
     private void applyStyle() {
-        boolean dark = Store.darkReader();
-        pageView.setStyle(dark, readerFont(), Store.marginLeft(), Store.marginRight(), Store.marginTop(), Store.marginBottom());
-        layers.setBackground(Theme.bg(dark));
-        loading.setBackground(Theme.bg(dark));
-        loading.setForeground(Theme.fg(dark));
-        overlay.setVisible(overlay.isActive());
+        pageView.setStyle(readerFont(), Store.marginLeft(), Store.marginRight(), Store.marginTop(), Store.marginBottom());
+        Theme.refreshTree(getContentPane());
+        repaint();
     }
 
     private int contentHeight(int h) {
@@ -408,10 +405,10 @@ final class ReaderFrame extends JFrame implements PageView.Listener, Overlay.Hos
 
     private JComponent buildPanel(int tab) {
         JPanel box = new JPanel(new BorderLayout());
-        box.setBackground(Theme.BG);
+        Ui.bg(box, "bg");
 
         JPanel tabs = new JPanel(new FlowLayout(FlowLayout.LEFT, 4, 4));
-        tabs.setBackground(Theme.PANEL);
+        Ui.bg(tabs, "panel");
         tabs.setBorder(BorderFactory.createMatteBorder(0, 0, 1, 0, Theme.BORDER));
         tabs.add(tabButton("目录", TAB_TOC));
         tabs.add(tabButton("书签 " + ShelfStore.bookmarks(path).size(), TAB_BOOKMARK));
@@ -550,9 +547,9 @@ final class ReaderFrame extends JFrame implements PageView.Listener, Overlay.Hos
 
     private JComponent buildSearch() {
         JPanel p = new JPanel(new BorderLayout());
-        p.setBackground(Theme.BG);
+        Ui.bg(p, "bg");
         JPanel top = new JPanel(new BorderLayout(6, 0));
-        top.setBackground(Theme.BG);
+        Ui.bg(top, "bg");
         top.setBorder(BorderFactory.createEmptyBorder(10, 12, 8, 12));
         final JTextField q = Ui.field("输入关键词后回车", 24);
         top.add(q, BorderLayout.CENTER);
@@ -606,7 +603,7 @@ final class ReaderFrame extends JFrame implements PageView.Listener, Overlay.Hos
         });
         q.addActionListener(e -> doSearch.run());
         JPanel topWrap = new JPanel(new BorderLayout());
-        topWrap.setBackground(Theme.BG);
+        Ui.bg(topWrap, "bg");
         topWrap.add(top, BorderLayout.NORTH);
         p.add(topWrap, BorderLayout.NORTH);
         p.add(Ui.scroll(l), BorderLayout.CENTER);
@@ -700,6 +697,10 @@ final class ReaderFrame extends JFrame implements PageView.Listener, Overlay.Hos
             @Override public void changed() {
                 if (text != null && curLayout != null) relayout(currentGlobalOffset());
                 else applyStyle();
+            }
+            @Override public void themeChanged() {
+                applyStyle();
+                if (text != null && curLayout != null) relayout(currentGlobalOffset());
             }
             @Override public void refreshShelf() { }
         }, overlay), null);

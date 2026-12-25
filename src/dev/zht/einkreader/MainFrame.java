@@ -92,18 +92,18 @@ final class MainFrame extends JFrame implements Overlay.Host {
         setLocationRelativeTo(null);
 
         JLayeredPane layers = new JLayeredPane();
-        layers.setBackground(Theme.BG);
+        Ui.bg(layers, "bg");
         layers.setOpaque(true);
 
         rootPanel = new JPanel(new BorderLayout());
-        rootPanel.setBackground(Theme.BG);
+        Ui.bg(rootPanel, "bg");
         rootPanel.add(header, BorderLayout.NORTH);
 
         JPanel center = new JPanel(new BorderLayout());
-        center.setBackground(Theme.BG);
+        Ui.bg(center, "bg");
 
         JPanel actions = new JPanel(new FlowLayout(FlowLayout.LEFT, 4, 4));
-        actions.setBackground(Theme.PANEL);
+        Ui.bg(actions, "panel");
         actions.setBorder(BorderFactory.createMatteBorder(0, 0, 1, 0, Theme.BORDER));
         actions.add(Ui.accentBtn("扫描 (S)", new Runnable() { @Override public void run() { startScan(); } }));
         sortBtn = Ui.btn("排序 (O): " + SORT_NAMES[Store.shelfSort()], new Runnable() {
@@ -114,12 +114,12 @@ final class MainFrame extends JFrame implements Overlay.Host {
         actions.add(Ui.btn("同步 (Y)", new Runnable() { @Override public void run() { showSyncOverlay(); } }));
         actions.add(Ui.btn("设置 (C)", new Runnable() { @Override public void run() { showSettings(); } }));
         syncBadge.setFont(Theme.ui(13));
-        syncBadge.setForeground(Theme.GREEN);
+        Ui.fg(syncBadge, "green");
         actions.add(Box.createHorizontalStrut(8));
         actions.add(syncBadge);
         center.add(actions, BorderLayout.NORTH);
 
-        filterRow.setBackground(Theme.BG);
+        Ui.bg(filterRow, "bg");
         filterRow.setBorder(BorderFactory.createEmptyBorder(6, 10, 6, 10));
         filterField.setFont(Theme.ui(14));
         filterField.addKeyListener(new KeyAdapter() {
@@ -624,19 +624,20 @@ final class MainFrame extends JFrame implements Overlay.Host {
         SyncStore.export();
         overlay.show("设置", "改动即时保存并生效 · Esc 关闭", SettingsPanel.buildSettings(new SettingsPanel.Callback() {
             @Override public void changed() { render(); }
+            @Override public void themeChanged() { render(); }
             @Override public void refreshShelf() { render(); }
         }, overlay), null);
     }
 
     private void showSyncOverlay() {
         JPanel p = new JPanel(new BorderLayout());
-        p.setBackground(Theme.BG);
+        Ui.bg(p, "bg");
         p.setBorder(BorderFactory.createEmptyBorder(14, 14, 14, 14));
         JLabel help = new JLabel("<html>局域网同步与安卓端同协议：UDP 45871 发现 + HTTP 45872。<br>"
                 + "同一 Wi-Fi 下，一端「开启共享」，另一端「发现设备并同步」即可双向合并进度并互传缺失 TXT/EPUB。<br>"
                 + "也支持用 Syncthing / 网盘同步整个书库目录（含 progress.json）。</html>");
         help.setFont(Theme.ui(13));
-        help.setForeground(Theme.FG_DIM);
+        Ui.fg(help, "dim");
         p.add(help, BorderLayout.NORTH);
         p.add(SyncControls.create(new SyncControls.Host() {
             @Override public void refreshShelf() { render(); }

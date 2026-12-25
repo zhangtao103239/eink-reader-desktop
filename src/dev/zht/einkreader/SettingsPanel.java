@@ -30,6 +30,7 @@ import java.util.function.Supplier;
 final class SettingsPanel {
     interface Callback {
         void changed();
+        void themeChanged();
         void refreshShelf();
     }
 
@@ -38,7 +39,7 @@ final class SettingsPanel {
     private static JLabel dim(String text, int size) {
         JLabel l = new JLabel(text);
         l.setFont(Theme.ui(size));
-        l.setForeground(Theme.FG_DIM);
+        Ui.fg(l, "dim");
         l.setAlignmentX(JComponent.LEFT_ALIGNMENT);
         return l;
     }
@@ -46,14 +47,14 @@ final class SettingsPanel {
     private static JLabel strong(String text, int size) {
         JLabel l = new JLabel(text);
         l.setFont(Theme.uiBold(size));
-        l.setForeground(Theme.TITLE);
+        Ui.fg(l, "title");
         l.setAlignmentX(JComponent.LEFT_ALIGNMENT);
         return l;
     }
 
     private static JPanel rowPanel(JComponent... comps) {
         JPanel p = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 2));
-        p.setBackground(Theme.BG);
+        Ui.bg(p, "bg");
         p.setAlignmentX(JComponent.LEFT_ALIGNMENT);
         for (JComponent c : comps) p.add(c);
         return p;
@@ -62,16 +63,16 @@ final class SettingsPanel {
     private static JPanel stepper(String label, IntSupplier get, IntConsumer set, int min, int max, int step,
                                   Callback cb, String suffix) {
         JPanel p = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 2));
-        p.setBackground(Theme.BG);
+        Ui.bg(p, "bg");
         p.setAlignmentX(JComponent.LEFT_ALIGNMENT);
         JLabel lab = new JLabel(label);
         lab.setFont(Theme.ui(15));
-        lab.setForeground(Theme.FG);
+        Ui.fg(lab, "fg");
         lab.setPreferredSize(new Dimension(190, 26));
         p.add(lab);
         final JLabel val = new JLabel(fmt(get.getAsInt(), suffix));
         val.setFont(Theme.ui(15));
-        val.setForeground(Theme.ACCENT);
+        Ui.fg(val, "accent");
         val.setPreferredSize(new Dimension(110, 26));
         p.add(val);
         p.add(Ui.btn("−", new Runnable() {
@@ -98,16 +99,16 @@ final class SettingsPanel {
     private static JPanel stepperFloat(String label, Supplier<Float> get, java.util.function.Consumer<Float> set,
                                        float min, float max, float step, Callback cb) {
         JPanel p = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 2));
-        p.setBackground(Theme.BG);
+        Ui.bg(p, "bg");
         p.setAlignmentX(JComponent.LEFT_ALIGNMENT);
         JLabel lab = new JLabel(label);
         lab.setFont(Theme.ui(15));
-        lab.setForeground(Theme.FG);
+        Ui.fg(lab, "fg");
         lab.setPreferredSize(new Dimension(190, 26));
         p.add(lab);
         final JLabel val = new JLabel(String.format(Locale.US, "%.2f", get.get()));
         val.setFont(Theme.ui(15));
-        val.setForeground(Theme.ACCENT);
+        Ui.fg(val, "accent");
         val.setPreferredSize(new Dimension(110, 26));
         p.add(val);
         p.add(Ui.btn("−", new Runnable() {
@@ -131,33 +132,39 @@ final class SettingsPanel {
 
     private static JPanel toggle(String label, Supplier<Boolean> get, java.util.function.Consumer<Boolean> set,
                                  Callback cb, String onText, String offText) {
+        return toggle(label, get, set, cb, onText, offText, false);
+    }
+
+    private static JPanel toggle(String label, Supplier<Boolean> get, java.util.function.Consumer<Boolean> set,
+                                 Callback cb, String onText, String offText, boolean isThemeToggle) {
         JPanel p = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 2));
-        p.setBackground(Theme.BG);
+        Ui.bg(p, "bg");
         p.setAlignmentX(JComponent.LEFT_ALIGNMENT);
         JLabel lab = new JLabel(label);
         lab.setFont(Theme.ui(15));
-        lab.setForeground(Theme.FG);
+        Ui.fg(lab, "fg");
         lab.setPreferredSize(new Dimension(300, 26));
         p.add(lab);
-        final String[] texts = {onText, offText};
         final Ui.Btn btn = new Ui.Btn("");
         btn.setText(get.get() ? onText : offText);
-        btn.setForeground(get.get() ? Theme.GREEN : Theme.YELLOW);
+        Ui.fg(btn, get.get() ? "green" : "yellow");
         btn.addActionListener(e -> {
             set.accept(!get.get());
             btn.setText(get.get() ? onText : offText);
-            btn.setForeground(get.get() ? Theme.GREEN : Theme.YELLOW);
+            Ui.fg(btn, get.get() ? "green" : "yellow");
+            if (isThemeToggle) Theme.apply(get.get());
             cb.changed();
+            if (isThemeToggle) cb.themeChanged();
         });
         p.add(btn);
         return p;
     }
 
     private static JScrollPane wrap(JPanel body) {
-        body.setBackground(Theme.BG);
+        Ui.bg(body, "bg");
         JScrollPane sp = new JScrollPane(body);
         sp.setBorder(BorderFactory.createEmptyBorder());
-        sp.getViewport().setBackground(Theme.BG);
+        Ui.bg(sp.getViewport(), "bg");
         sp.setHorizontalScrollBarPolicy(JScrollPane.HORIZONTAL_SCROLLBAR_NEVER);
         // 宽度跟随视口：包一层 Scrollable 面板
         sp.setViewportView(new WidthTrackPanel(body));
@@ -169,7 +176,7 @@ final class SettingsPanel {
     private static final class WidthTrackPanel extends JPanel implements javax.swing.Scrollable {
         WidthTrackPanel(JComponent inner) {
             super(new BorderLayout());
-            setBackground(Theme.BG);
+            Ui.bg(this, "bg");
             add(inner, BorderLayout.CENTER);
         }
         @Override public Dimension getPreferredScrollableViewportSize() { return new Dimension(600, 400); }
@@ -184,7 +191,7 @@ final class SettingsPanel {
     static JComponent buildSettings(final Callback cb, final Overlay overlay) {
         JPanel body = new JPanel();
         body.setLayout(new BoxLayout(body, BoxLayout.Y_AXIS));
-        body.setBackground(Theme.BG);
+        Ui.bg(body, "bg");
         body.setBorder(BorderFactory.createEmptyBorder(14, 16, 20, 16));
 
         body.add(strong("阅读排版", 15));
@@ -198,7 +205,7 @@ final class SettingsPanel {
         body.add(stepper("下边距", Store::marginBottom, Store::setMarginBottom, 0, 300, 4, cb, " px"));
         body.add(Box.createVerticalStrut(8));
         body.add(toggle("段首缩进两格", Store::indent, Store::setIndent, cb, "开", "关"));
-        body.add(toggle("阅读主题：深色终端风 / 纸张白底", Store::darkReader, Store::setDarkReader, cb, "深色终端风", "纸张白底"));
+        body.add(toggle("深色主题（终端风）/ 浅色主题（白底）", Store::darkTheme, Store::setDarkTheme, cb, "深色", "浅色", true));
         body.add(toggle("左右点击都翻下一页", Store::tapBothNext, Store::setTapBothNext, cb, "开", "关"));
         body.add(toggle("左右滑动都翻下一页", Store::swipeBothNext, Store::setSwipeBothNext, cb, "开", "关"));
 
@@ -227,7 +234,7 @@ final class SettingsPanel {
         body.add(Box.createVerticalStrut(14));
         body.add(strong("同步（与安卓端同协议）", 15));
         JPanel syncBox = new JPanel(new BorderLayout());
-        syncBox.setBackground(Theme.BG);
+        Ui.bg(syncBox, "bg");
         syncBox.setAlignmentX(JComponent.LEFT_ALIGNMENT);
         syncBox.add(SyncControls.create(new SyncControls.Host() {
             @Override public void refreshShelf() { cb.refreshShelf(); }
@@ -248,7 +255,7 @@ final class SettingsPanel {
         final List<String> choices = Fonts.choices();
         final JPanel body = new JPanel();
         body.setLayout(new BoxLayout(body, BoxLayout.Y_AXIS));
-        body.setBackground(Theme.BG);
+        Ui.bg(body, "bg");
         body.setBorder(BorderFactory.createEmptyBorder(10, 12, 16, 12));
         final String current = Store.fontKey();
         for (int i = 0; i < choices.size(); i++) {
@@ -324,11 +331,11 @@ final class SettingsPanel {
             Store.setFontKey(name);
             fontCur.setText("当前阅读字体：" + Fonts.label(Store.fontKey()));
             cb.changed();
-            overlay.show("字体已导入", "已选用：" + name, new JPanel() {{
-                setBackground(Theme.BG);
-                setBorder(BorderFactory.createEmptyBorder(16, 16, 16, 16));
-                add(Ui.label("字体已导入并设为阅读字体：" + name, Theme.GREEN, Theme.ui(15)));
-            }}, null);
+            JPanel okp = new JPanel(new BorderLayout());
+            Ui.bg(okp, "bg");
+            okp.setBorder(BorderFactory.createEmptyBorder(16, 16, 16, 16));
+            okp.add(Ui.label("字体已导入并设为阅读字体：" + name, Theme.GREEN, Theme.ui(15)), BorderLayout.CENTER);
+            overlay.show("字体已导入", "已选用：" + name, okp, null);
         } catch (Throwable t) {
             javax.swing.JOptionPane.showMessageDialog(overlay, "字体导入失败：" + t.getMessage());
         }
@@ -339,12 +346,12 @@ final class SettingsPanel {
     static void promptText(final Overlay overlay, final String title, final String hint, final String initial,
                            final String okLabel, final java.util.function.Consumer<String> onOk) {
         final JPanel p = new JPanel(new BorderLayout(0, 10));
-        p.setBackground(Theme.BG);
+        Ui.bg(p, "bg");
         p.setBorder(BorderFactory.createEmptyBorder(16, 16, 16, 16));
         if (hint != null && !hint.isEmpty()) {
             JLabel hl = new JLabel(hint);
             hl.setFont(Theme.ui(14));
-            hl.setForeground(Theme.FG_DIM);
+            Ui.fg(hl, "dim");
             p.add(hl, BorderLayout.NORTH);
         }
         final JTextField tf = Ui.field("", 24);
@@ -354,7 +361,7 @@ final class SettingsPanel {
         });
         p.add(tf, BorderLayout.CENTER);
         JPanel btns = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 0));
-        btns.setBackground(Theme.BG);
+        Ui.bg(btns, "bg");
         btns.add(Ui.btn("取消", new Runnable() {
             @Override public void run() { overlay.close(); }
         }));
