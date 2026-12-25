@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=墨水阅读
+Name[en]=InkReader Desktop
+Name[zh_CN]=墨水阅读
+Keywords=小说;阅读;TXT;EPUB;墨水屏;终端;
+Comment=终端风深色小说阅读器，支持 TXT/EPUB，局域网同步安卓端进度与书籍
+Exec=/home/zhangtao/workspace/eink-reader-desktop/bin/eink-reader
+Icon=eink-reader
+Terminal=false
+Categories=Office;Literature;
+StartupNotify=true

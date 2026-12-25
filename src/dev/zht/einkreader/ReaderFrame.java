@@ -1,0 +1,731 @@
+package dev.zht.einkreader;
+
+import javax.swing.AbstractAction;
+import javax.swing.BorderFactory;
+import javax.swing.Box;
+import javax.swing.BoxLayout;
+import javax.swing.InputMap;
+import javax.swing.JComponent;
+import javax.swing.JFrame;
+import javax.swing.JLabel;
+import javax.swing.JLayeredPane;
+import javax.swing.JPanel;
+import javax.swing.JTextField;
+import javax.swing.KeyStroke;
+import javax.swing.SwingUtilities;
+import java.awt.BorderLayout;
+import java.awt.Color;
+import java.awt.Dimension;
+import java.awt.FlowLayout;
+import java.awt.Font;
+import java.awt.event.ActionEvent;
+import java.awt.event.FocusAdapter;
+import java.awt.event.FocusEvent;
+import java.awt.event.KeyAdapter;
+import java.awt.event.KeyEvent;
+import java.awt.event.WindowAdapter;
+import java.awt.event.WindowEvent;
+import java.io.File;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+
+/** 阅读窗口：自绘阅读页 + 目录/书签/搜索浮层 + 设置 + 快捷键 */
+final class ReaderFrame extends JFrame implements PageView.Listener, Overlay.Host {
+    private static final int TAB_TOC = 0, TAB_BOOKMARK = 1, TAB_SEARCH = 2;
+
+    private final String path;
+    private final Runnable onExit;
+
+    private String text;
+    private List<ChapterSplitter.Chapter> chapters = new ArrayList<>();
+    private int curChapter = 0;
+    private int curPage = 0;
+    private Paginator.PageLayout curLayout;
+    private int pendingOffset = 0;
+    private String bookTitle = "";
+
+    private JLayeredPane layers;
+    private PageView pageView;
+    private JLabel loading;
+    private Overlay overlay;
+    private JPanel toolbar;
+    private boolean toolbarVisible;
+    private boolean loadingShown = true;
+    private int panelTab = TAB_TOC;
+    private String searchQuery = "";
+
+    ReaderFrame(String path, Runnable onExit) {
+        super("墨水阅读");
+        this.path = path;
+        this.onExit = onExit;
+        Store.init();
+        ShelfStore.init();
+        Book b = ShelfStore.find(path);
+        this.bookTitle = b == null ? new File(path).getName() : b.title;
+        setTitle(bookTitle + " — 墨水阅读");
+        setDefaultCloseOperation(JFrame.DO_NOTHING_ON_CLOSE);
+        setBackground(Theme.BG);
+        setMinimumSize(new Dimension(640, 480));
+        setSize(1040, 760);
+        setLocationRelativeTo(null);
+        AppIcon.apply(this);
+        buildUi();
+        addWindowListener(new WindowAdapter() {
+            @Override public void windowClosing(WindowEvent e) { exitReader(); }
+        });
+        load();
+    }
+
+    private void buildUi() {
+        layers = new JLayeredPane();
+        layers.setBackground(Theme.BG);
+        layers.setOpaque(true);
+
+        pageView = new PageView();
+        pageView.setListener(this);
+        layers.add(pageView, JLayeredPane.DEFAULT_LAYER);
+
+        // 底部工具栏（默认隐藏）
+        toolbar = new JPanel(new FlowLayout(FlowLayout.CENTER, 4, 4));
+        toolbar.setBackground(Theme.PANEL);
+        toolbar.setBorder(BorderFactory.createMatteBorder(1, 0, 0, 0, Theme.BORDER));
+        toolbar.add(Ui.accentBtn("目录 T", new Runnable() { @Override public void run() { showPanel(TAB_TOC); } }));
+        toolbar.add(Ui.btn("书签 B", new Runnable() { @Override public void run() { toggleBookmarkHere(); } }));
+        toolbar.add(Ui.btn("上章 PgUp", new Runnable() { @Override public void run() { openChapter(curChapter - 1, 0); } }));
+        toolbar.add(Ui.btn("下章 PgDn", new Runnable() { @Override public void run() { openChapter(curChapter + 1, 0); } }));
+        toolbar.add(Ui.btn("搜索 /", new Runnable() { @Override public void run() { showPanel(TAB_SEARCH); } }));
+        toolbar.add(Ui.btn("设置 C", new Runnable() { @Override public void run() { showSettings(); } }));
+        toolbar.add(Ui.btn("书架 Q", new Runnable() { @Override public void run() { exitReader(); } }));
+        toolbar.setVisible(false);
+        toolbar.setSize(100, 44);
+        layers.add(toolbar, JLayeredPane.PALETTE_LAYER);
+
+        // 加载提示
+        loading = new JLabel("正在加载…", JLabel.CENTER);
+        loading.setFont(Theme.ui(18));
+        loading.setForeground(Theme.FG);
+        loading.setOpaque(true);
+        loading.setBackground(Theme.BG);
+        layers.add(loading, JLayeredPane.MODAL_LAYER);
+
+        overlay = new Overlay();
+        overlay.setHost(this);
+        layers.add(overlay, JLayeredPane.POPUP_LAYER);
+
+        setContentPane(layers);
+        layers.addComponentListener(new java.awt.event.ComponentAdapter() {
+            @Override public void componentResized(java.awt.event.ComponentEvent e) {
+                layoutChildren();
+            }
+        });
+        SwingUtilities.invokeLater(this::layoutChildren);
+        layers.addMouseListener(new java.awt.event.MouseAdapter() {
+            @Override public void mousePressed(java.awt.event.MouseEvent e) {
+                if (!overlay.isActive()) pageView.requestFocusInWindow();
+            }
+        });
+
+        // 全局快捷键（终端风）
+        InputMap im = layers.getInputMap(JComponent.WHEN_IN_FOCUSED_WINDOW);
+        javax.swing.ActionMap am = layers.getActionMap();
+        bindKey(im, am, KeyEvent.VK_Q, "quit", () -> exitReader());
+        bindKey(im, am, KeyEvent.VK_T, "toc", new Runnable() { @Override public void run() { showPanel(TAB_TOC); } });
+        bindKey(im, am, KeyEvent.VK_B, "bookmark", new Runnable() { @Override public void run() { toggleBookmarkHere(); } });
+        bindKey(im, am, KeyEvent.VK_C, "settings", new Runnable() { @Override public void run() { showSettings(); } });
+        bindKey(im, am, KeyEvent.VK_SLASH, "search", new Runnable() { @Override public void run() { showPanel(TAB_SEARCH); } });
+        bindKey(im, am, KeyEvent.VK_PAGE_DOWN, "pagedown", new Runnable() { @Override public void run() { onNext(); } });
+        bindKey(im, am, KeyEvent.VK_PAGE_UP, "pageup", new Runnable() { @Override public void run() { onPrev(); } });
+        bindKey(im, am, KeyEvent.VK_SPACE, "space", new Runnable() { @Override public void run() { onNext(); } });
+        bindKey(im, am, KeyEvent.VK_RIGHT, "right", new Runnable() { @Override public void run() { onNext(); } });
+        bindKey(im, am, KeyEvent.VK_LEFT, "left", new Runnable() { @Override public void run() { onPrev(); } });
+        bindKey(im, am, KeyEvent.VK_DOWN, "down", new Runnable() { @Override public void run() { onNext(); } });
+        bindKey(im, am, KeyEvent.VK_UP, "up", new Runnable() { @Override public void run() { onPrev(); } });
+        bindKey(im, am, KeyEvent.VK_J, "j", new Runnable() { @Override public void run() { onNext(); } });
+        bindKey(im, am, KeyEvent.VK_K, "k", new Runnable() { @Override public void run() { onPrev(); } });
+        bindKey(im, am, KeyEvent.VK_EQUALS, "plus", new Runnable() { @Override public void run() { adjustFont(2); } });
+        bindKey(im, am, KeyEvent.VK_PLUS, "plus2", new Runnable() { @Override public void run() { adjustFont(2); } });
+        bindKey(im, am, KeyEvent.VK_ADD, "plus3", new Runnable() { @Override public void run() { adjustFont(2); } });
+        bindKey(im, am, KeyEvent.VK_MINUS, "minus", new Runnable() { @Override public void run() { adjustFont(-2); } });
+        bindKey(im, am, KeyEvent.VK_SUBTRACT, "minus2", new Runnable() { @Override public void run() { adjustFont(-2); } });
+        bindKey(im, am, KeyEvent.VK_ESCAPE, "esc", new Runnable() { @Override public void run() { onEscape(); } });
+        bindKey(im, am, KeyEvent.VK_M, "menu", new Runnable() { @Override public void run() { onMenu(); } });
+    }
+
+    private boolean typing() {
+        java.awt.Component fo = java.awt.KeyboardFocusManager.getCurrentKeyboardFocusManager().getFocusOwner();
+        return fo instanceof javax.swing.text.JTextComponent;
+    }
+
+    private void bindKey(InputMap im, javax.swing.ActionMap am, int key, String name, Runnable a) {
+        im.put(KeyStroke.getKeyStroke(key, 0), name);
+        am.put(name, new AbstractAction() {
+            @Override public void actionPerformed(ActionEvent e) {
+                if (overlay.isActive() && key != KeyEvent.VK_ESCAPE) return;
+                if (typing() && key != KeyEvent.VK_ESCAPE) return;
+                if (key == KeyEvent.VK_ESCAPE && overlay.isActive()) { overlay.close(); return; }
+                a.run();
+            }
+        });
+    }
+
+    private void layoutChildren() {
+        int w = layers.getWidth(), h = layers.getHeight();
+        pageView.setBounds(0, 0, w, h);
+        loading.setBounds(0, 0, w, h);
+        overlay.setBounds(0, 0, w, h);
+        int th = toolbarVisible ? Math.max(40, toolbar.getPreferredSize().height) : 0;
+        toolbar.setBounds(0, h - th, w, th);
+        layers.revalidate();
+    }
+
+    @Override public void overlayClosed() {
+        pageView.requestFocusInWindow();
+    }
+
+    // ---------------- 加载 ----------------
+
+    private void load() {
+        File f = new File(path);
+        if (!f.isFile()) {
+            showError("文件不存在：" + path);
+            return;
+        }
+        new Thread(new Runnable() {
+            @Override public void run() {
+                try {
+                    final String t;
+                    final List<ChapterSplitter.Chapter> chs;
+                    if (path.toLowerCase(Locale.ROOT).endsWith(".epub")) {
+                        EpubLoader.Content c = EpubLoader.load(f);
+                        t = c.text;
+                        chs = c.chapters;
+                    } else {
+                        t = TextLoader.load(f);
+                        chs = ChapterSplitter.split(t);
+                    }
+                    SwingUtilities.invokeLater(new Runnable() {
+                        @Override public void run() { onLoaded(t, chs); }
+                    });
+                } catch (final Throwable e) {
+                    final String m = (e.getMessage() == null || e.getMessage().isEmpty())
+                            ? e.getClass().getSimpleName() : e.getMessage();
+                    SwingUtilities.invokeLater(new Runnable() {
+                        @Override public void run() { showError("加载失败：" + m); }
+                    });
+                }
+            }
+        }, "load").start();
+    }
+
+    private void showError(String msg) {
+        loading.setText("<html><center>" + escapeHtml(msg) + "<br><br>按 Q 或 Esc 返回书架</center></html>");
+        loading.setVisible(true);
+    }
+
+    private void onLoaded(String t, List<ChapterSplitter.Chapter> chs) {
+        if (isDisplayable() == false && isVisible() == false) {
+            // 窗口可能已被关闭；仍旧保存状态
+        }
+        text = t;
+        chapters = chs;
+        if (text == null) text = "";
+        if (chapters.isEmpty()) chapters.add(new ChapterSplitter.Chapter("正文", 0, text.length()));
+        loadingShown = false;
+        loading.setVisible(false);
+        Book b = ShelfStore.find(path);
+        int offset = b == null ? 0 : Math.max(0, Math.min(b.offset, text.length()));
+        pendingOffset = offset;
+        applyStyle();
+        if (pageView.getWidth() > 0 && pageView.getHeight() > 0) relayout(offset);
+        ShelfStore.updateProgress(path, offset, text.length(), System.currentTimeMillis());
+        pageView.requestFocusInWindow();
+    }
+
+    // ---------------- 排版 ----------------
+
+    private Font readerFont() {
+        Font base = Fonts.readerFont(Store.fontKey(), Font.PLAIN, 1);
+        int weight = Math.max(0, Math.min(100, Store.weight()));
+        int style = weight >= 50 ? Font.BOLD : Font.PLAIN;
+        return Fonts.readerFont(Store.fontKey(), style, Store.fontSize());
+    }
+
+    private void applyStyle() {
+        boolean dark = Store.darkReader();
+        pageView.setStyle(dark, readerFont(), Store.marginLeft(), Store.marginRight(), Store.marginTop(), Store.marginBottom());
+        layers.setBackground(Theme.bg(dark));
+        loading.setBackground(Theme.bg(dark));
+        loading.setForeground(Theme.fg(dark));
+        overlay.setVisible(overlay.isActive());
+    }
+
+    private int contentHeight(int h) {
+        return Math.max(20, h - Store.marginBottom() - pageView.footerHeight() - Math.max(0, Store.marginTop()));
+    }
+
+    private void relayout(int offset) {
+        if (text == null || chapters.isEmpty()) return;
+        int w = pageView.getWidth(), h = pageView.getHeight();
+        if (w <= 0 || h <= 0) { pendingOffset = offset; return; }
+        applyStyle();
+        int contentW = Math.max(60, w - Store.marginLeft() - Store.marginRight());
+        int contentH = contentHeight(h);
+        int ci = chapterIndexFor(offset);
+        ChapterSplitter.Chapter ch = chapters.get(ci);
+        String raw = text.substring(ch.start, ch.end);
+        Paginator.PageLayout pl = Paginator.build(raw, readerFont(), contentW, contentH, Store.indent(), Store.lineSpacing());
+        curChapter = ci;
+        curLayout = pl;
+        int local = Math.max(0, Math.min(offset - ch.start, ch.end - ch.start));
+        curPage = Paginator.pageForOffset(pl, local);
+        updatePage();
+        saveProgress();
+    }
+
+    private void openChapter(int idx, int desiredPage) {
+        if (text == null || chapters.isEmpty()) return;
+        if (idx < 0 || idx >= chapters.size()) {
+            return;
+        }
+        int w = pageView.getWidth(), h = pageView.getHeight();
+        if (w <= 0 || h <= 0) return;
+        int contentW = Math.max(60, w - Store.marginLeft() - Store.marginRight());
+        int contentH = contentHeight(h);
+        ChapterSplitter.Chapter ch = chapters.get(idx);
+        String raw = text.substring(ch.start, ch.end);
+        Paginator.PageLayout pl = Paginator.build(raw, readerFont(), contentW, contentH, Store.indent(), Store.lineSpacing());
+        curChapter = idx;
+        curLayout = pl;
+        curPage = desiredPage < 0 ? pl.pageCount - 1 : Math.min(Math.max(0, desiredPage), pl.pageCount - 1);
+        updatePage();
+        saveProgress();
+    }
+
+    private int chapterIndexFor(int offset) {
+        int lo = 0, hi = chapters.size() - 1, ans = 0;
+        while (lo <= hi) {
+            int mid = (lo + hi) >>> 1;
+            if (chapters.get(mid).start <= offset) {
+                ans = mid;
+                lo = mid + 1;
+            } else hi = mid - 1;
+        }
+        return ans;
+    }
+
+    private int currentGlobalOffset() {
+        if (curLayout == null || chapters.isEmpty() || text == null) return pendingOffset;
+        int chStart = chapters.get(curChapter).start;
+        int local = Paginator.startOffsetOfPage(curLayout, curPage);
+        int g = chStart + local;
+        return Math.max(0, Math.min(g, text.length()));
+    }
+
+    private void updatePage() {
+        if (curLayout == null || chapters.isEmpty() || text == null) return;
+        int g = currentGlobalOffset();
+        int pct = text.isEmpty() ? 0 : (int) ((long) g * 100 / text.length());
+        if (pct > 100) pct = 100;
+        String right = (curPage + 1) + "/" + curLayout.pageCount + "  " + pct + "%";
+        pageView.setContent(curLayout, curPage, curChapter, chapters.get(curChapter).title, right);
+        setTitle(bookTitle + " · " + chapters.get(curChapter).title + " — 墨水阅读");
+    }
+
+    private void saveProgress() {
+        if (text == null || curLayout == null) return;
+        ShelfStore.updateProgress(path, currentGlobalOffset(), text.length(), System.currentTimeMillis());
+    }
+
+    // ---------------- 翻页 ----------------
+
+    @Override public void onNext() {
+        if (overlay.isActive()) return;
+        if (curLayout == null) return;
+        if (curPage + 1 < curLayout.pageCount) {
+            curPage++;
+            updatePage();
+            saveProgress();
+        } else if (curChapter + 1 < chapters.size()) {
+            openChapter(curChapter + 1, 0);
+        }
+    }
+
+    @Override public void onPrev() {
+        if (overlay.isActive()) return;
+        if (curLayout == null) return;
+        if (curPage > 0) {
+            curPage--;
+            updatePage();
+            saveProgress();
+        } else if (curChapter > 0) {
+            openChapter(curChapter - 1, -1);
+        }
+    }
+
+    @Override public void onMenu() {
+        if (overlay.isActive()) { overlay.close(); return; }
+        toolbarVisible = !toolbarVisible;
+        toolbar.setVisible(toolbarVisible);
+        layoutChildren();
+    }
+
+    @Override public void onScroll(int dir) {
+        if (dir > 0) onNext(); else onPrev();
+    }
+
+    @Override public void onResize() {
+        if (text == null) return;
+        int g = curLayout == null ? pendingOffset : currentGlobalOffset();
+        relayout(g);
+    }
+
+    private void adjustFont(int delta) {
+        Store.setFontSize(Store.fontSize() + delta);
+        if (text != null) relayout(currentGlobalOffset());
+    }
+
+    // ---------------- 浮层：目录 / 书签 / 搜索 ----------------
+
+    private void showPanel(int tab) {
+        if (text == null) return;
+        panelTab = tab;
+        toolbarVisible = false;
+        toolbar.setVisible(false);
+        layoutChildren();
+        overlay.show(tabTitle(tab), tabHint(tab), buildPanel(tab), null);
+    }
+
+    private static String tabTitle(int tab) {
+        return tab == TAB_TOC ? "目录" : (tab == TAB_BOOKMARK ? "书签" : "全文搜索");
+    }
+
+    private static String tabHint(int tab) {
+        return tab == TAB_TOC ? "j/k 选择 · Enter 跳转 · Tab 切到书签/搜索 · Esc 关闭"
+                : (tab == TAB_BOOKMARK ? "Enter 跳转书签 · D 删除选中书签 · Tab 切换页签"
+                : "输入关键词回车搜索 · Enter 跳转命中 · Esc 关闭");
+    }
+
+    private JComponent buildPanel(int tab) {
+        JPanel box = new JPanel(new BorderLayout());
+        box.setBackground(Theme.BG);
+
+        JPanel tabs = new JPanel(new FlowLayout(FlowLayout.LEFT, 4, 4));
+        tabs.setBackground(Theme.PANEL);
+        tabs.setBorder(BorderFactory.createMatteBorder(0, 0, 1, 0, Theme.BORDER));
+        tabs.add(tabButton("目录", TAB_TOC));
+        tabs.add(tabButton("书签 " + ShelfStore.bookmarks(path).size(), TAB_BOOKMARK));
+        tabs.add(tabButton("搜索", TAB_SEARCH));
+        box.add(tabs, BorderLayout.NORTH);
+
+        if (tab == TAB_TOC) box.add(buildToc(), BorderLayout.CENTER);
+        else if (tab == TAB_BOOKMARK) box.add(buildBookmarks(), BorderLayout.CENTER);
+        else box.add(buildSearch(), BorderLayout.CENTER);
+        return box;
+    }
+
+    private JComponent tabButton(String label, final int tab) {
+        Ui.Btn b = Ui.btn(label, new Runnable() {
+            @Override public void run() {
+                if (tab != panelTab) {
+                    // 保留当前浮层打开状态直接重建内容
+                    panelTab = tab;
+                    overlay.show(tabTitle(tab), tabHint(tab), buildPanel(tab), null);
+                }
+            }
+        });
+        b.setAccent(tab == panelTab);
+        b.setSelected(tab == panelTab);
+        return b;
+    }
+
+    @SuppressWarnings("rawtypes")
+    private TerminalList newPanelList() {
+        TerminalList l = new TerminalList();
+        l.setShowIndex(false);
+        return l;
+    }
+
+    private JComponent buildToc() {
+        final TerminalList l = newPanelList();
+        List<TerminalList.Row> rows = new ArrayList<>();
+        for (int i = 0; i < chapters.size(); i++) {
+            TerminalList.Row<String> r = new TerminalList.Row<>();
+            final int idx = i;
+            r.text = (i + 1) + ". " + chapters.get(i).title;
+            r.right = (i == curChapter ? "● 当前" : "");
+            r.rightColor = Theme.GREEN;
+            r.color = i == curChapter ? Theme.ACCENT : Theme.FG;
+            r.action = new Runnable() {
+                @Override public void run() {
+                    overlay.close();
+                    openChapter(idx, 0);
+                }
+            };
+            rows.add(r);
+        }
+        l.setListener(new TerminalList.Listener<String>() {
+            @Override public void onSelect(TerminalList.Row<String> row, int index) { }
+            @Override public void onActivate(TerminalList.Row<String> row, int index) { }
+            @Override public boolean onKey(int keyCode) {
+                if (keyCode == KeyEvent.VK_TAB) {
+                    showPanel((panelTab + 1) % 3);
+                    return true;
+                }
+                return false;
+            }
+        });
+        l.setRows(rows);
+        int sel = Math.max(0, Math.min(curChapter, rows.size() - 1));
+        l.setSelectedSilently(sel);
+        l.ensureIndexVisible(sel);
+        SwingUtilities.invokeLater(l::requestFocusInWindow);
+        return l;
+    }
+
+    private JComponent buildBookmarks() {
+        final List<Integer> marks = ShelfStore.bookmarks(path);
+        final TerminalList l = newPanelList();
+        List<TerminalList.Row> rows = new ArrayList<>();
+        if (marks.isEmpty()) {
+            TerminalList.Row r = new TerminalList.Row<>();
+            r.text = "暂无书签：在阅读页按 B 添加当前页书签";
+            r.dim = true;
+            r.selectable = false;
+            rows.add(r);
+        }
+        for (int i = 0; i < marks.size(); i++) {
+            final int off = marks.get(i);
+            int ci = chapterIndexFor(off);
+            TerminalList.Row r = new TerminalList.Row<>();
+            r.data = off;
+            r.text = (i + 1) + ". " + chapters.get(ci).title;
+            String snippet = chapterSnippet(ci, off - chapters.get(ci).start);
+            r.sub = snippet;
+            r.right = chapters.get(ci).title;
+            r.action = new Runnable() {
+                @Override public void run() {
+                    overlay.close();
+                    jumpToOffset(off);
+                }
+            };
+            rows.add(r);
+        }
+        l.setListener(new TerminalList.Listener<Integer>() {
+            @Override public void onSelect(TerminalList.Row row, int index) { }
+            @Override public void onActivate(TerminalList.Row row, int index) { }
+            @Override public boolean onKey(int keyCode) {
+                if (keyCode == KeyEvent.VK_D) {
+                    TerminalList.Row sel = l.selectedRow();
+                    if (sel != null && sel.data != null) {
+                        ShelfStore.removeBookmark(path, ((Number) sel.data).intValue());
+                        overlay.show("书签", tabHint(TAB_BOOKMARK), buildPanel(TAB_BOOKMARK), null);
+                    }
+                    return true;
+                }
+                if (keyCode == KeyEvent.VK_TAB) {
+                    showPanel((panelTab + 1) % 3);
+                    return true;
+                }
+                return false;
+            }
+        });
+        l.setRows(rows);
+        if (!marks.isEmpty()) l.setSelectedSilently(0);
+        SwingUtilities.invokeLater(l::requestFocusInWindow);
+        return l;
+    }
+
+    private String chapterSnippet(int chapterIdx, int localOffset) {
+        if (text == null || chapterIdx < 0 || chapterIdx >= chapters.size()) return "";
+        ChapterSplitter.Chapter ch = chapters.get(chapterIdx);
+        int start = ch.start + Math.max(0, Math.min(localOffset, ch.end - ch.start));
+        if (start >= ch.end) start = Math.max(ch.start, ch.end - 1);
+        int from = Math.max(ch.start, start);
+        int to = Math.min(ch.end, from + 52);
+        String s = text.substring(from, to).replace('\n', ' ').trim();
+        if (from + 52 < ch.end) s = s + "…";
+        return s;
+    }
+
+    private JComponent buildSearch() {
+        JPanel p = new JPanel(new BorderLayout());
+        p.setBackground(Theme.BG);
+        JPanel top = new JPanel(new BorderLayout(6, 0));
+        top.setBackground(Theme.BG);
+        top.setBorder(BorderFactory.createEmptyBorder(10, 12, 8, 12));
+        final JTextField q = Ui.field("输入关键词后回车", 24);
+        top.add(q, BorderLayout.CENTER);
+        final TerminalList<Integer> l = new TerminalList<>();
+        l.setShowIndex(false);
+        l.setListener(new TerminalList.Listener<Integer>() {
+            @Override public void onSelect(TerminalList.Row row, int index) { }
+            @Override public void onActivate(TerminalList.Row row, int index) {
+                if (row.data != null) {
+                    overlay.close();
+                    jumpToOffset(((Number) row.data).intValue());
+                }
+            }
+            @Override public boolean onKey(int keyCode) {
+                if (keyCode == KeyEvent.VK_TAB) {
+                    showPanel((panelTab + 1) % 3);
+                    return true;
+                }
+                return false;
+            }
+        });
+        // 初次渲染：提示
+        List<TerminalList.Row<Integer>> init = new ArrayList<>();
+        TerminalList.Row<Integer> hint = new TerminalList.Row<>();
+        hint.text = "输入关键词后回车搜索（忽略大小写，最多 300 条）";
+        hint.dim = true;
+        hint.selectable = false;
+        init.add(hint);
+        l.setRows(init);
+
+        Runnable doSearch = new Runnable() {
+            @Override public void run() {
+                String keyword = q.getText().trim();
+                if (keyword.isEmpty()) return;
+                runSearch(keyword, l);
+            }
+        };
+        q.addKeyListener(new KeyAdapter() {
+            @Override public void keyPressed(KeyEvent e) {
+                if (e.getKeyCode() == KeyEvent.VK_ENTER) {
+                    doSearch.run();
+                    e.consume();
+                } else if (e.getKeyCode() == KeyEvent.VK_DOWN) {
+                    l.requestFocusInWindow();
+                    l.move(1);
+                    e.consume();
+                } else if (e.getKeyCode() == KeyEvent.VK_ESCAPE) {
+                    overlay.close();
+                }
+            }
+        });
+        q.addActionListener(e -> doSearch.run());
+        JPanel topWrap = new JPanel(new BorderLayout());
+        topWrap.setBackground(Theme.BG);
+        topWrap.add(top, BorderLayout.NORTH);
+        p.add(topWrap, BorderLayout.NORTH);
+        p.add(Ui.scroll(l), BorderLayout.CENTER);
+        SwingUtilities.invokeLater(() -> {
+            q.requestFocusInWindow();
+            if (searchQuery != null && !searchQuery.isEmpty()) {
+                q.setText(searchQuery);
+                runSearch(searchQuery, l);
+            }
+        });
+        return p;
+    }
+
+    private void runSearch(String keyword, final TerminalList<Integer> l) {
+        searchQuery = keyword;
+        String lowerText = text.toLowerCase(Locale.ROOT);
+        String lowerQ = keyword.toLowerCase(Locale.ROOT);
+        List<TerminalList.Row<Integer>> rows = new ArrayList<>();
+        int from = 0, count = 0;
+        while (count < 300) {
+            int idx = lowerText.indexOf(lowerQ, from);
+            if (idx < 0) break;
+            TerminalList.Row r = new TerminalList.Row<>();
+            r.data = idx;
+            int ci = chapterIndexFor(idx);
+            r.text = (++count) + ". " + contextOf(idx, keyword.length());
+            r.sub = chapters.get(ci).title;
+            r.action = new Runnable() {
+                @Override public void run() {
+                    overlay.close();
+                    jumpToOffset(idx);
+                }
+            };
+            rows.add(r);
+            from = idx + Math.max(1, keyword.length());
+        }
+        if (rows.isEmpty()) {
+            TerminalList.Row r = new TerminalList.Row<>();
+            r.text = "没有找到「" + keyword + "」";
+            r.dim = true;
+            r.selectable = false;
+            rows.add(r);
+        } else if (count >= 300) {
+            TerminalList.Row r = new TerminalList.Row<>();
+            r.text = "结果较多，仅显示前 300 条（可尝试更长的关键词）";
+            r.dim = true;
+            r.selectable = false;
+            rows.add(r);
+        }
+        l.setRows(rows);
+        l.setSelectedSilently(0);
+        l.requestFocusInWindow();
+    }
+
+    private String contextOf(int idx, int qlen) {
+        int from = Math.max(0, idx - 16);
+        int to = Math.min(text.length(), idx + qlen + 16);
+        String s = text.substring(from, to).replace('\n', ' ').trim();
+        if (from > 0) s = "…" + s;
+        if (to < text.length()) s = s + "…";
+        return s;
+    }
+
+    private void jumpToOffset(int offset) {
+        if (text == null || chapters.isEmpty()) return;
+        int off = Math.max(0, Math.min(offset, Math.max(0, text.length() - 1)));
+        relayout(off);
+    }
+
+    private void toggleBookmarkHere() {
+        if (text == null || curLayout == null) return;
+        int off = currentGlobalOffset();
+        boolean added = ShelfStore.addBookmark(path, off);
+        flashStatus(added ? "已加书签 " + off : "当前位置已有书签");
+    }
+
+    private void flashStatus(String msg) {
+        setTitle(msg + " — " + bookTitle);
+        SwingUtilities.invokeLater(new Runnable() {
+            @Override public void run() {
+                updatePage();
+            }
+        });
+    }
+
+    private void showSettings() {
+        toolbarVisible = false;
+        toolbar.setVisible(false);
+        layoutChildren();
+        overlay.show("阅读设置", "改动即时生效并保存 · Esc 关闭", SettingsPanel.buildSettings(new SettingsPanel.Callback() {
+            @Override public void changed() {
+                if (text != null && curLayout != null) relayout(currentGlobalOffset());
+                else applyStyle();
+            }
+            @Override public void refreshShelf() { }
+        }, overlay), null);
+    }
+
+    private void onEscape() {
+        if (overlay.isActive()) { overlay.close(); return; }
+        if (toolbarVisible) {
+            toolbarVisible = false;
+            toolbar.setVisible(false);
+            layoutChildren();
+            return;
+        }
+        exitReader();
+    }
+
+    // ---------------- 退出 ----------------
+
+    private void exitReader() {
+        saveProgress();
+        SyncStore.export();
+        dispose();
+        if (onExit != null) onExit.run();
+    }
+
+    private static String escapeHtml(String s) {
+        return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\n", "<br>");
+    }
+}

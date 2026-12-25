@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+# 墨水阅读桌面端启动器（Java 17 + Swing，终端风深色）
+set -e
+DIR="$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)"
+JAR="$DIR/dist/eink-reader.jar"
+JAVA_BIN="${JAVA_HOME:-/home/zhangtao/jdk17}/bin/java"
+if [ ! -x "$JAVA_BIN" ]; then JAVA_BIN="$(command -v java || true)"; fi
+if [ ! -f "$JAR" ]; then
+  echo "找不到 $JAR，请先执行 $DIR/bin/build.sh 构建" >&2
+  exit 1
+fi
+exec "$JAVA_BIN" -Xmx256m -Dawt.useSystemAAFontSettings=on -Dswing.aatext=true \
+  -Dfile.encoding=UTF-8 -jar "$JAR" "$@"
