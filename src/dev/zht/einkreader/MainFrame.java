@@ -45,7 +45,7 @@ final class MainFrame extends JFrame implements Overlay.Host {
     private final HeaderPanel header = new HeaderPanel();
     private final FooterPanel footer = new FooterPanel();
     private final JPanel filterRow = new JPanel(new BorderLayout(6, 0));
-    private final JTextField filterField = Ui.field("输入关键词过滤（Esc 清除）", 20);
+    private final JTextField filterField = Ui.field("输入关键词过滤", 20);
 
     private JPanel rootPanel;
     private boolean scanning;
@@ -105,14 +105,16 @@ final class MainFrame extends JFrame implements Overlay.Host {
         JPanel actions = new JPanel(new FlowLayout(FlowLayout.LEFT, 4, 4));
         Ui.bg(actions, "panel");
         actions.setBorder(BorderFactory.createMatteBorder(0, 0, 1, 0, Theme.BORDER));
-        actions.add(Ui.accentBtn("扫描 (S)", new Runnable() { @Override public void run() { startScan(); } }));
-        sortBtn = Ui.btn("排序 (O): " + SORT_NAMES[Store.shelfSort()], new Runnable() {
+        actions.add(Ui.accentBtn("扫描书库", new Runnable() { @Override public void run() { startScan(); } }));
+        sortBtn = Ui.btn("排序：" + SORT_NAMES[Store.shelfSort()], new Runnable() {
             @Override public void run() { cycleSort(); }
         });
         actions.add(sortBtn);
-        actions.add(Ui.btn("管理 (M)", new Runnable() { @Override public void run() { toggleManage(); } }));
-        actions.add(Ui.btn("同步 (Y)", new Runnable() { @Override public void run() { showSyncOverlay(); } }));
-        actions.add(Ui.btn("设置 (C)", new Runnable() { @Override public void run() { showSettings(); } }));
+        actions.add(Ui.btn("管理", new Runnable() { @Override public void run() { toggleManage(); } }));
+        actions.add(Ui.btn("过滤", new Runnable() { @Override public void run() { openFilter(); } }));
+        actions.add(Ui.btn("同步", new Runnable() { @Override public void run() { showSyncOverlay(); } }));
+        actions.add(Ui.btn("书库目录", new Runnable() { @Override public void run() { promptBooksDir(); } }));
+        actions.add(Ui.btn("设置", new Runnable() { @Override public void run() { showSettings(); } }));
         syncBadge.setFont(Theme.ui(13));
         Ui.fg(syncBadge, "green");
         actions.add(Box.createHorizontalStrut(8));
@@ -145,6 +147,10 @@ final class MainFrame extends JFrame implements Overlay.Host {
             }
         });
         filterRow.add(filterField, BorderLayout.CENTER);
+        JPanel filterBtns = new JPanel(new FlowLayout(FlowLayout.LEFT, 4, 0));
+        Ui.bg(filterBtns, "bg");
+        filterBtns.add(Ui.btn("清除", new Runnable() { @Override public void run() { closeFilter(); } }));
+        filterRow.add(filterBtns, BorderLayout.EAST);
         filterRow.setVisible(false);
         center.add(filterRow, BorderLayout.SOUTH);
 
@@ -243,10 +249,10 @@ final class MainFrame extends JFrame implements Overlay.Host {
 
     private void renderHeader() {
         if (sortBtn != null) {
-            sortBtn.setText("排序 (O): " + SORT_NAMES[Store.shelfSort()]);
+            sortBtn.setText("排序：" + SORT_NAMES[Store.shelfSort()]);
             sortBtn.repaint();
         }
-        String right = "S 扫描 · O 排序 · M 管理 · Y 同步 · C 设置 · / 过滤";
+        String right = "单击打开 · 右键书籍可分组 / 重命名 / 移除";
         header.title = "墨水阅读 / 书架";
         header.right = right;
         if (LanSync.isRunning()) {
@@ -263,17 +269,17 @@ final class MainFrame extends JFrame implements Overlay.Host {
         StringBuilder sb = new StringBuilder();
         sb.append("共 ").append(all.size()).append(" 本");
         if (scanning) sb.append(" · 扫描中…");
-        if (manageMode) sb.append(" · 管理模式：G 分组 / X 重命名 / D 移除");
+        if (manageMode) sb.append(" · 管理：右键书籍可分组 / 重命名 / 移除");
         if (groupMode) sb.append(" · 分组：").append(curGroup);
         if (!filter.isEmpty()) sb.append(" · 过滤：").append(filter);
         sb.append(" · 书库：").append(Store.booksDir().getAbsolutePath());
         footer.left = sb.toString();
-        footer.right = "j/k 移动 · Enter 打开 · Q 退出";
+        footer.right = "双击打开 · 右键菜单";
         if (!toastText.isEmpty() && System.currentTimeMillis() - lastToastTime < 5000) {
             footer.hint = toastText;
             footer.hintColor = toastColor;
         } else {
-            footer.hint = "快捷键：S 扫描  O 排序  M 管理  Y 同步  C 设置  / 过滤  G 分组  D 移除";
+            footer.hint = "鼠标：单击选中 · 双击或 Enter 打开 · 右键书籍修改分组 / 改名 / 移除";
             footer.hintColor = Theme.FG_DIM;
         }
     }
@@ -303,7 +309,8 @@ final class MainFrame extends JFrame implements Overlay.Host {
                 TerminalList.Row<Book> h = new TerminalList.Row<Book>();
                 h.header = true;
                 h.text = "分组：" + curGroup + "  ·  " + sub.size() + " 本";
-                h.right = "Esc 返回分组";
+                h.right = "点击返回"
+;
                 rows.add(h);
                 for (Book b : sub) rows.add(bookRow(b));
                 list.setRows(rows);
@@ -318,7 +325,7 @@ final class MainFrame extends JFrame implements Overlay.Host {
             TerminalList.Row<Book> r = new TerminalList.Row<Book>();
             r.selectable(false);
             r.dim(true);
-            r.text = scanning ? "正在扫描书库目录…" : "书库为空：把 TXT / EPUB 放入 " + Store.booksDir().getAbsolutePath() + "，然后按 S 扫描";
+            r.text = scanning ? "正在扫描书库目录…" : "书库为空：把 TXT / EPUB 放入 " + Store.booksDir().getAbsolutePath() + "，然后点击工具栏「扫描书库」";
             rows.add(r);
         } else {
             Map<String, List<Book>> groups = groupByUser(all);
@@ -328,7 +335,7 @@ final class MainFrame extends JFrame implements Overlay.Host {
                 TerminalList.Row<Book> h = new TerminalList.Row<Book>();
                 h.header = true;
                 h.text = gname + "  ·  " + bs.size() + " 本";
-                h.right = "Enter 进入";
+                h.right = "点击进入";
                 h.action = new Runnable() {
                     @Override public void run() {
                         groupMode = true;
@@ -342,7 +349,7 @@ final class MainFrame extends JFrame implements Overlay.Host {
                 int rest = bs.size() - limit;
                 if (rest > 0) {
                     TerminalList.Row<Book> more = new TerminalList.Row<Book>();
-                    more.text = "… 还有 " + rest + " 本，回车展开全部";
+                    more.text = "… 还有 " + rest + " 本，点击展开全部";
                     more.dim = true;
                     more.action = new Runnable() {
                         @Override public void run() {
@@ -375,7 +382,26 @@ final class MainFrame extends JFrame implements Overlay.Host {
         r.action = new Runnable() {
             @Override public void run() { openBook(b); }
         };
+        r.popup = new java.util.function.Supplier<javax.swing.JPopupMenu>() {
+            @Override public javax.swing.JPopupMenu get() {
+                javax.swing.JPopupMenu pm = new javax.swing.JPopupMenu();
+                pm.add(mi("打开", new Runnable() { @Override public void run() { openBook(b); } }));
+                pm.addSeparator();
+                pm.add(mi("设置分组…", new Runnable() { @Override public void run() { pickGroupFor(b); } }));
+                pm.add(mi("重命名标题…", new Runnable() { @Override public void run() { renameBook(b); } }));
+                pm.addSeparator();
+                pm.add(mi("从书架移除（不删文件）", new Runnable() { @Override public void run() { confirmRemove(b); } }));
+                return pm;
+            }
+        };
         return r;
+    }
+
+    private static javax.swing.JMenuItem mi(String text, final Runnable a) {
+        javax.swing.JMenuItem it = new javax.swing.JMenuItem(text);
+        it.setFont(Theme.ui(14));
+        it.addActionListener(e -> a.run());
+        return it;
     }
 
     private void sortBooks(List<Book> bs) {
@@ -480,10 +506,13 @@ final class MainFrame extends JFrame implements Overlay.Host {
     private void promptGroupForSelected() {
         TerminalList.Row<Book> r = list.selectedRow();
         if (r == null || r.data == null) {
-            toast("请先选中一本书（j/k 移动）", Theme.YELLOW);
+            toast("请先选中一本书", Theme.YELLOW);
             return;
         }
-        final Book b = r.data;
+        pickGroupFor(r.data);
+    }
+
+    private void pickGroupFor(final Book b) {
         final List<String> groups = ShelfStore.groupNames();
         List<TerminalList.Row<String>> rows = new ArrayList<>();
         TerminalList.Row<String> h = new TerminalList.Row<>();
@@ -531,6 +560,7 @@ final class MainFrame extends JFrame implements Overlay.Host {
         rows.add(nw);
         final TerminalList<String> picker = new TerminalList<>();
         picker.setShowIndex(false);
+        picker.setSingleClick(true);
         picker.setListener(new TerminalList.Listener<String>() {
             @Override public void onSelect(TerminalList.Row<String> row, int index) { }
             @Override public void onActivate(TerminalList.Row<String> row, int index) { }
@@ -539,7 +569,7 @@ final class MainFrame extends JFrame implements Overlay.Host {
         picker.setRows(rows);
         picker.select(1, false);
         picker.setFocusable(true);
-        overlay.show("设置分组", "j/k 选择 · Enter 确认 · Esc 关闭", picker, null);
+        overlay.show("设置分组", "点击选择分组 · Esc 关闭", picker, null);
         SwingUtilities.invokeLater(picker::requestFocusInWindow);
     }
 
@@ -549,7 +579,10 @@ final class MainFrame extends JFrame implements Overlay.Host {
             toast("请先选中一本书", Theme.YELLOW);
             return;
         }
-        final Book b = r.data;
+        renameBook(r.data);
+    }
+
+    private void renameBook(final Book b) {
         SettingsPanel.promptText(overlay, "重命名标题", "当前标题：" + b.title, b.title, "保存", new java.util.function.Consumer<String>() {
             @Override public void accept(String name) {
                 if (name == null || name.isEmpty()) return;
@@ -566,13 +599,13 @@ final class MainFrame extends JFrame implements Overlay.Host {
             toast("请先选中一本书", Theme.YELLOW);
             return;
         }
-        final Book b = r.data;
-        SettingsPanel.promptText(overlay, "从书架移除", "输入 YES 确认移除《" + b.title + "》（不会删除文件）", "", "确认", new java.util.function.Consumer<String>() {
+        confirmRemove(r.data);
+    }
+
+    private void confirmRemove(final Book b) {
+        SettingsPanel.promptText(overlay, "从书架移除", "确认移除《" + b.title + "》（不会删除文件）", "", "确认移除", new java.util.function.Consumer<String>() {
             @Override public void accept(String v) {
-                if (!"YES".equalsIgnoreCase(v.trim())) {
-                    toast("已取消", Theme.FG_DIM);
-                    return;
-                }
+                if (v == null) return;
                 ShelfStore.remove(b.path);
                 render();
                 toast("已从书架移除「" + b.title + "」", Theme.GREEN);

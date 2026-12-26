@@ -13,18 +13,18 @@ final class Theme {
     // 当前生效配色（随主题切换；组件通过 Ui.bg/Ui.fg 打标签，切换时自动刷新）
     static Color BG, PANEL, BORDER, FG, FG_DIM, TITLE, ACCENT, GREEN, YELLOW, RED, SEL_BG;
 
-    // 深色（终端风，底色比纯黑浅一些）
-    private static final Color D_BG = new Color(0x1c2128);
-    private static final Color D_PANEL = new Color(0x262d38);
-    private static final Color D_BORDER = new Color(0x3b4657);
-    private static final Color D_FG = new Color(0xd0d7e2);
-    private static final Color D_FG_DIM = new Color(0x8b96a8);
-    private static final Color D_TITLE = new Color(0xeef3f8);
-    private static final Color D_ACCENT = new Color(0x4cc9d6);
-    private static final Color D_GREEN = new Color(0x7ee787);
-    private static final Color D_YELLOW = new Color(0xd6a542);
-    private static final Color D_RED = new Color(0xf47067);
-    private static final Color D_SEL_BG = new Color(0x313a4a);
+    // 深色（终端风：稍灰的炭灰色，不刺眼也不纯黑）
+    private static final Color D_BG = new Color(0x2b2e34);
+    private static final Color D_PANEL = new Color(0x34383f);
+    private static final Color D_BORDER = new Color(0x4a505b);
+    private static final Color D_FG = new Color(0xd8dce2);
+    private static final Color D_FG_DIM = new Color(0x979ea9);
+    private static final Color D_TITLE = new Color(0xf0f3f7);
+    private static final Color D_ACCENT = new Color(0x5fc9d6);
+    private static final Color D_GREEN = new Color(0x86e08f);
+    private static final Color D_YELLOW = new Color(0xdcb251);
+    private static final Color D_RED = new Color(0xf37a70);
+    private static final Color D_SEL_BG = new Color(0x3f4551);
 
     // 浅色（白底纸张，默认）
     private static final Color L_BG = new Color(0xffffff);

@@ -78,7 +78,12 @@ final class Ui {
             Graphics2D g2 = (Graphics2D) g.create();
             g2.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
             int w = getWidth(), h = getHeight();
-            if (hover || isSelected()) {
+            if (isSelected()) {
+                g2.setColor(Theme.SEL_BG);
+                g2.fillRoundRect(1, 1, w - 2, h - 2, 6, 6);
+                g2.setColor(Theme.ACCENT);
+                g2.drawRoundRect(1, 1, w - 3, h - 3, 6, 6);
+            } else if (hover) {
                 g2.setColor(Theme.SEL_BG);
                 g2.fillRoundRect(1, 1, w - 2, h - 2, 6, 6);
             }

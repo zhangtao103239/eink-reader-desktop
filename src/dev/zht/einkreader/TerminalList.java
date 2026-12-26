@@ -28,6 +28,7 @@ final class TerminalList<T> extends JComponent implements Scrollable {
         boolean selectable = true;
         T data;
         Runnable action;
+        java.util.function.Supplier<javax.swing.JPopupMenu> popup;
 
         Row<T> text(String s) { text = s; return this; }
         Row<T> sub(String s) { sub = s; return this; }
@@ -38,6 +39,7 @@ final class TerminalList<T> extends JComponent implements Scrollable {
         Row<T> dim(boolean b) { dim = b; return this; }
         Row<T> selectable(boolean b) { selectable = b; return this; }
         Row<T> data(T d) { data = d; return this; }
+        Row<T> popup(java.util.function.Supplier<javax.swing.JPopupMenu> p) { popup = p; return this; }
     }
 
     interface Listener<T> {
@@ -53,6 +55,7 @@ final class TerminalList<T> extends JComponent implements Scrollable {
     private int scroll = 0;
     private Listener<T> listener;
     private boolean showIndex = true;
+    private boolean singleClick;
     private final int padX = 14;
 
     TerminalList() {
@@ -61,32 +64,32 @@ final class TerminalList<T> extends JComponent implements Scrollable {
         setFocusable(true);
         TerminalList<T> self = this;
         MouseAdapter ma = new MouseAdapter() {
-            private int pressedIndex = -1;
-            private long lastClickTime;
-            private int lastClickIndex = -1;
-
             @Override public void mousePressed(MouseEvent e) {
                 requestFocusInWindow();
                 int idx = indexAt(e.getY());
-                pressedIndex = idx;
-                if (idx >= 0 && isSelectable(idx)) {
-                    select(idx, false);
-                    if (listener != null) listener.onSelect(rows.get(idx), idx);
+                if (idx < 0 || !isSelectable(idx)) return;
+                select(idx, false);
+                if (listener != null) listener.onSelect(rows.get(idx), idx);
+                if (javax.swing.SwingUtilities.isRightMouseButton(e)) {
+                    Row<T> row = rows.get(idx);
+                    if (row.popup != null) {
+                        javax.swing.JPopupMenu pm = row.popup.get();
+                        if (pm != null) pm.show(self, e.getX(), e.getY());
+                    }
                 }
             }
 
             @Override public void mouseClicked(MouseEvent e) {
+                if (javax.swing.SwingUtilities.isRightMouseButton(e)) return;
                 int idx = indexAt(e.getY());
                 if (idx < 0 || !isSelectable(idx)) return;
-                long now = System.currentTimeMillis();
-                if (e.getClickCount() >= 2 || (idx == lastClickIndex && now - lastClickTime < 420 && e.getClickCount() == 1 && !rows.get(idx).header)) {
-                    activate(idx);
-                } else if (rows.get(idx).header) {
+                Row<T> row = rows.get(idx);
+                if (row.header) {
                     // 标题行单击即可进入
                     activate(idx);
+                } else if (e.getClickCount() >= 2 || (singleClick && row.action != null)) {
+                    activate(idx);
                 }
-                lastClickIndex = idx;
-                lastClickTime = now;
             }
 
             @Override public void mouseWheelMoved(MouseWheelEvent e) {
@@ -106,6 +109,9 @@ final class TerminalList<T> extends JComponent implements Scrollable {
     void setListener(Listener<T> l) { listener = l; }
 
     void setShowIndex(boolean b) { showIndex = b; }
+
+    /** 单击即触发 action（用于选择器 / 目录 / 搜索结果等列表） */
+    void setSingleClick(boolean b) { singleClick = b; }
 
     void setRows(List<Row<T>> list) {
         rows = list == null ? new ArrayList<>() : list;

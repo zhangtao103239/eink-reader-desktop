@@ -90,13 +90,13 @@ final class ReaderFrame extends JFrame implements PageView.Listener, Overlay.Hos
         toolbar = new JPanel(new FlowLayout(FlowLayout.CENTER, 4, 4));
         Ui.bg(toolbar, "panel");
         toolbar.setBorder(BorderFactory.createMatteBorder(1, 0, 0, 0, Theme.BORDER));
-        toolbar.add(Ui.accentBtn("目录 T", new Runnable() { @Override public void run() { showPanel(TAB_TOC); } }));
-        toolbar.add(Ui.btn("书签 B", new Runnable() { @Override public void run() { toggleBookmarkHere(); } }));
-        toolbar.add(Ui.btn("上章 PgUp", new Runnable() { @Override public void run() { openChapter(curChapter - 1, 0); } }));
-        toolbar.add(Ui.btn("下章 PgDn", new Runnable() { @Override public void run() { openChapter(curChapter + 1, 0); } }));
-        toolbar.add(Ui.btn("搜索 /", new Runnable() { @Override public void run() { showPanel(TAB_SEARCH); } }));
-        toolbar.add(Ui.btn("设置 C", new Runnable() { @Override public void run() { showSettings(); } }));
-        toolbar.add(Ui.btn("书架 Q", new Runnable() { @Override public void run() { exitReader(); } }));
+        toolbar.add(Ui.accentBtn("目录", new Runnable() { @Override public void run() { showPanel(TAB_TOC); } }));
+        toolbar.add(Ui.btn("加书签", new Runnable() { @Override public void run() { toggleBookmarkHere(); } }));
+        toolbar.add(Ui.btn("上一章", new Runnable() { @Override public void run() { openChapter(curChapter - 1, 0); } }));
+        toolbar.add(Ui.btn("下一章", new Runnable() { @Override public void run() { openChapter(curChapter + 1, 0); } }));
+        toolbar.add(Ui.btn("搜索", new Runnable() { @Override public void run() { showPanel(TAB_SEARCH); } }));
+        toolbar.add(Ui.btn("设置", new Runnable() { @Override public void run() { showSettings(); } }));
+        toolbar.add(Ui.btn("回书架", new Runnable() { @Override public void run() { exitReader(); } }));
         toolbar.setVisible(false);
         toolbar.setSize(100, 44);
         layers.add(toolbar, JLayeredPane.PALETTE_LAYER);
@@ -130,7 +130,7 @@ final class ReaderFrame extends JFrame implements PageView.Listener, Overlay.Hos
         InputMap im = layers.getInputMap(JComponent.WHEN_IN_FOCUSED_WINDOW);
         javax.swing.ActionMap am = layers.getActionMap();
         bindKey(im, am, KeyEvent.VK_Q, "quit", () -> exitReader());
-        bindKey(im, am, KeyEvent.VK_T, "toc", new Runnable() { @Override public void run() { showPanel(TAB_TOC); } });
+        bindKey(im, am, KeyEvent.VK_T, "toc", new Runnable() { @Override public void run() { showToolbar(true); showPanel(TAB_TOC); } });
         bindKey(im, am, KeyEvent.VK_B, "bookmark", new Runnable() { @Override public void run() { toggleBookmarkHere(); } });
         bindKey(im, am, KeyEvent.VK_C, "settings", new Runnable() { @Override public void run() { showSettings(); } });
         bindKey(im, am, KeyEvent.VK_SLASH, "search", new Runnable() { @Override public void run() { showPanel(TAB_SEARCH); } });
@@ -149,6 +149,7 @@ final class ReaderFrame extends JFrame implements PageView.Listener, Overlay.Hos
         bindKey(im, am, KeyEvent.VK_MINUS, "minus", new Runnable() { @Override public void run() { adjustFont(-2); } });
         bindKey(im, am, KeyEvent.VK_SUBTRACT, "minus2", new Runnable() { @Override public void run() { adjustFont(-2); } });
         bindKey(im, am, KeyEvent.VK_ESCAPE, "esc", new Runnable() { @Override public void run() { onEscape(); } });
+        // 工具栏常用操作按键（间隔式，避免一大片排在一起）
         bindKey(im, am, KeyEvent.VK_M, "menu", new Runnable() { @Override public void run() { onMenu(); } });
     }
 
@@ -219,7 +220,13 @@ final class ReaderFrame extends JFrame implements PageView.Listener, Overlay.Hos
     }
 
     private void showError(String msg) {
-        loading.setText("<html><center>" + escapeHtml(msg) + "<br><br>按 Q 或 Esc 返回书架</center></html>");
+        loading.setText("<html><center>" + escapeHtml(msg) + "<br><br>点击此处返回书架</center></html>");
+        loading.setCursor(java.awt.Cursor.getPredefinedCursor(java.awt.Cursor.HAND_CURSOR));
+        if (loading.getMouseListeners().length == 0) {
+            loading.addMouseListener(new java.awt.event.MouseAdapter() {
+                @Override public void mouseClicked(java.awt.event.MouseEvent e) { exitReader(); }
+            });
+        }
         loading.setVisible(true);
     }
 
@@ -362,8 +369,12 @@ final class ReaderFrame extends JFrame implements PageView.Listener, Overlay.Hos
 
     @Override public void onMenu() {
         if (overlay.isActive()) { overlay.close(); return; }
-        toolbarVisible = !toolbarVisible;
-        toolbar.setVisible(toolbarVisible);
+        showToolbar(!toolbarVisible);
+    }
+
+    private void showToolbar(boolean show) {
+        toolbarVisible = show;
+        toolbar.setVisible(show);
         layoutChildren();
     }
 
@@ -398,9 +409,9 @@ final class ReaderFrame extends JFrame implements PageView.Listener, Overlay.Hos
     }
 
     private static String tabHint(int tab) {
-        return tab == TAB_TOC ? "j/k 选择 · Enter 跳转 · Tab 切到书签/搜索 · Esc 关闭"
-                : (tab == TAB_BOOKMARK ? "Enter 跳转书签 · D 删除选中书签 · Tab 切换页签"
-                : "输入关键词回车搜索 · Enter 跳转命中 · Esc 关闭");
+        return tab == TAB_TOC ? "点击章节跳转 · Esc 关闭"
+                : (tab == TAB_BOOKMARK ? "点击书签跳转 · 右键书签可删除"
+                : "输入关键词后点击搜索 · 点击结果跳转");
     }
 
     private JComponent buildPanel(int tab) {
@@ -440,6 +451,7 @@ final class ReaderFrame extends JFrame implements PageView.Listener, Overlay.Hos
     private TerminalList newPanelList() {
         TerminalList l = new TerminalList();
         l.setShowIndex(false);
+        l.setSingleClick(true);
         return l;
     }
 
@@ -486,7 +498,7 @@ final class ReaderFrame extends JFrame implements PageView.Listener, Overlay.Hos
         List<TerminalList.Row> rows = new ArrayList<>();
         if (marks.isEmpty()) {
             TerminalList.Row r = new TerminalList.Row<>();
-            r.text = "暂无书签：在阅读页按 B 添加当前页书签";
+            r.text = "暂无书签：阅读页底部工具栏点击「加书签」添加";
             r.dim = true;
             r.selectable = false;
             rows.add(r);
@@ -504,6 +516,19 @@ final class ReaderFrame extends JFrame implements PageView.Listener, Overlay.Hos
                 @Override public void run() {
                     overlay.close();
                     jumpToOffset(off);
+                }
+            };
+            r.popup = new java.util.function.Supplier<javax.swing.JPopupMenu>() {
+                @Override public javax.swing.JPopupMenu get() {
+                    javax.swing.JPopupMenu pm = new javax.swing.JPopupMenu();
+                    javax.swing.JMenuItem del = new javax.swing.JMenuItem("删除这个书签");
+                    del.setFont(Theme.ui(14));
+                    del.addActionListener(e -> {
+                        ShelfStore.removeBookmark(path, off);
+                        overlay.show("书签", tabHint(TAB_BOOKMARK), buildPanel(TAB_BOOKMARK), null);
+                    });
+                    pm.add(del);
+                    return pm;
                 }
             };
             rows.add(r);
@@ -551,10 +576,16 @@ final class ReaderFrame extends JFrame implements PageView.Listener, Overlay.Hos
         JPanel top = new JPanel(new BorderLayout(6, 0));
         Ui.bg(top, "bg");
         top.setBorder(BorderFactory.createEmptyBorder(10, 12, 8, 12));
-        final JTextField q = Ui.field("输入关键词后回车", 24);
+        final JTextField q = Ui.field("输入关键词", 24);
+        final Ui.Btn go = Ui.accentBtn("搜索", new Runnable() { @Override public void run() { } });
         top.add(q, BorderLayout.CENTER);
+        JPanel goWrap = new JPanel(new FlowLayout(FlowLayout.LEFT, 4, 0));
+        Ui.bg(goWrap, "bg");
+        goWrap.add(go);
+        top.add(goWrap, BorderLayout.EAST);
         final TerminalList<Integer> l = new TerminalList<>();
         l.setShowIndex(false);
+        l.setSingleClick(true);
         l.setListener(new TerminalList.Listener<Integer>() {
             @Override public void onSelect(TerminalList.Row row, int index) { }
             @Override public void onActivate(TerminalList.Row row, int index) {
@@ -574,7 +605,7 @@ final class ReaderFrame extends JFrame implements PageView.Listener, Overlay.Hos
         // 初次渲染：提示
         List<TerminalList.Row<Integer>> init = new ArrayList<>();
         TerminalList.Row<Integer> hint = new TerminalList.Row<>();
-        hint.text = "输入关键词后回车搜索（忽略大小写，最多 300 条）";
+        hint.text = "输入关键词后点击「搜索」（忽略大小写，最多 300 条）";
         hint.dim = true;
         hint.selectable = false;
         init.add(hint);
@@ -587,6 +618,7 @@ final class ReaderFrame extends JFrame implements PageView.Listener, Overlay.Hos
                 runSearch(keyword, l);
             }
         };
+        go.addActionListener(e -> doSearch.run());
         q.addKeyListener(new KeyAdapter() {
             @Override public void keyPressed(KeyEvent e) {
                 if (e.getKeyCode() == KeyEvent.VK_ENTER) {
