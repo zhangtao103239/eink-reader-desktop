@@ -47,7 +47,7 @@ public class BookTransferTest {
         if (c3.getResponseCode() != 404) throw new RuntimeException("应拒绝非书籍文件");
         // POST /progress 合并
         String body = "{\"books\":[{\"path\":\"" + path.replace("\\", "\\\\") + "\",\"title\":\"手机传书\",\"name\":\"手机传书.txt\",\"size\":" + content.length
-                + ",\"mtime\":0,\"offset\":999,\"chars\":1890,\"lastRead\":" + (System.currentTimeMillis() + 9999) + ",\"group\":\"\",\"bookmarks\":[5]}]}";
+                + ",\"mtime\":0,\"offset\":999,\"chars\":1890,\"lastRead\":" + (System.currentTimeMillis() + 9999) + ",\"bookmarks\":[5]}]}";
         HttpURLConnection c4 = (HttpURLConnection) new URL("http://127.0.0.1:" + port + "/progress").openConnection();
         c4.setRequestMethod("POST"); c4.setDoOutput(true); c4.setFixedLengthStreamingMode(body.getBytes(StandardCharsets.UTF_8).length);
         try (OutputStream o = c4.getOutputStream()) { o.write(body.getBytes(StandardCharsets.UTF_8)); }

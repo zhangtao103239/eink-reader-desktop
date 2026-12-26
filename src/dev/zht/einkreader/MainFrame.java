@@ -36,7 +36,7 @@ import java.util.Map;
 import java.util.Locale;
 import java.util.TreeMap;
 
-/** 书架主窗口（终端风深色）：分组列表 + 快捷键 + 浮层 */
+/** 书架主窗口（终端风深色）：书籍列表 + 快捷键 + 浮层 */
 final class MainFrame extends JFrame implements Overlay.Host {
     private static final String[] SORT_NAMES = {"最近阅读", "标题", "大小", "文件时间"};
 
@@ -49,9 +49,6 @@ final class MainFrame extends JFrame implements Overlay.Host {
 
     private JPanel rootPanel;
     private boolean scanning;
-    private boolean manageMode;
-    private boolean groupMode;
-    private String curGroup = "";
     private String filter = "";
     private boolean filterVisible;
     private long lastToastTime;
@@ -110,7 +107,6 @@ final class MainFrame extends JFrame implements Overlay.Host {
             @Override public void run() { cycleSort(); }
         });
         actions.add(sortBtn);
-        actions.add(Ui.btn("管理", new Runnable() { @Override public void run() { toggleManage(); } }));
         actions.add(Ui.btn("过滤", new Runnable() { @Override public void run() { openFilter(); } }));
         actions.add(Ui.btn("同步", new Runnable() { @Override public void run() { showSyncOverlay(); } }));
         actions.add(Ui.btn("书库目录", new Runnable() { @Override public void run() { promptBooksDir(); } }));
@@ -158,9 +154,6 @@ final class MainFrame extends JFrame implements Overlay.Host {
             @Override public void onSelect(TerminalList.Row<Book> row, int index) { }
             @Override public void onActivate(TerminalList.Row<Book> row, int index) {
                 if (row.data != null) openBook(row.data);
-                else if (row.text != null && row.text.startsWith("分组：")) {
-                    // 进入分组行的 action 已处理；此处兜底
-                }
             }
             @Override public boolean onKey(int keyCode) { return false; }
         });
@@ -193,10 +186,8 @@ final class MainFrame extends JFrame implements Overlay.Host {
         ActionMap am = layers.getActionMap();
         bind(im, am, KeyEvent.VK_S, "scan", this::startScan);
         bind(im, am, KeyEvent.VK_O, "sort", this::cycleSort);
-        bind(im, am, KeyEvent.VK_M, "manage", this::toggleManage);
         bind(im, am, KeyEvent.VK_Y, "sync", this::showSyncOverlay);
         bind(im, am, KeyEvent.VK_C, "settings", this::showSettings);
-        bind(im, am, KeyEvent.VK_G, "group", this::promptGroupForSelected);
         bind(im, am, KeyEvent.VK_X, "rename", this::promptRenameForSelected);
         bind(im, am, KeyEvent.VK_D, "delete", this::deleteSelected);
         bind(im, am, KeyEvent.VK_B, "bookdir", this::promptBooksDir);
@@ -252,7 +243,7 @@ final class MainFrame extends JFrame implements Overlay.Host {
             sortBtn.setText("排序：" + SORT_NAMES[Store.shelfSort()]);
             sortBtn.repaint();
         }
-        String right = "单击打开 · 右键书籍可分组 / 重命名 / 移除";
+        String right = "双击打开 · 右键书籍可重命名 / 移除";
         header.title = "墨水阅读 / 书架";
         header.right = right;
         if (LanSync.isRunning()) {
@@ -269,8 +260,6 @@ final class MainFrame extends JFrame implements Overlay.Host {
         StringBuilder sb = new StringBuilder();
         sb.append("共 ").append(all.size()).append(" 本");
         if (scanning) sb.append(" · 扫描中…");
-        if (manageMode) sb.append(" · 管理：右键书籍可分组 / 重命名 / 移除");
-        if (groupMode) sb.append(" · 分组：").append(curGroup);
         if (!filter.isEmpty()) sb.append(" · 过滤：").append(filter);
         sb.append(" · 书库：").append(Store.booksDir().getAbsolutePath());
         footer.left = sb.toString();
@@ -279,7 +268,7 @@ final class MainFrame extends JFrame implements Overlay.Host {
             footer.hint = toastText;
             footer.hintColor = toastColor;
         } else {
-            footer.hint = "鼠标：单击选中 · 双击或 Enter 打开 · 右键书籍修改分组 / 改名 / 移除";
+            footer.hint = "鼠标：单击选中 · 双击或 Enter 打开 · 右键书籍改名 / 移除";
             footer.hintColor = Theme.FG_DIM;
         }
     }
@@ -298,29 +287,6 @@ final class MainFrame extends JFrame implements Overlay.Host {
         sortBooks(all);
 
         List<TerminalList.Row<Book>> rows = new ArrayList<>();
-
-        // 分组视图：只显示当前分组
-        if (groupMode && !curGroup.isEmpty()) {
-            List<Book> sub = new ArrayList<>();
-            for (Book b : all) {
-                if (curGroup.equals(b.group == null ? "" : b.group.trim())) sub.add(b);
-            }
-            if (!sub.isEmpty()) {
-                TerminalList.Row<Book> h = new TerminalList.Row<Book>();
-                h.header = true;
-                h.text = "分组：" + curGroup + "  ·  " + sub.size() + " 本";
-                h.right = "点击返回"
-;
-                rows.add(h);
-                for (Book b : sub) rows.add(bookRow(b));
-                list.setRows(rows);
-                list.select(1, false);
-                return;
-            }
-            groupMode = false;
-            curGroup = "";
-        }
-
         if (all.isEmpty()) {
             TerminalList.Row<Book> r = new TerminalList.Row<Book>();
             r.selectable(false);
@@ -328,39 +294,11 @@ final class MainFrame extends JFrame implements Overlay.Host {
             r.text = scanning ? "正在扫描书库目录…" : "书库为空：把 TXT / EPUB 放入 " + Store.booksDir().getAbsolutePath() + "，然后点击工具栏「扫描书库」";
             rows.add(r);
         } else {
-            Map<String, List<Book>> groups = groupByUser(all);
-            for (Map.Entry<String, List<Book>> e : groups.entrySet()) {
-                final String gname = e.getKey();
-                List<Book> bs = e.getValue();
-                TerminalList.Row<Book> h = new TerminalList.Row<Book>();
-                h.header = true;
-                h.text = gname + "  ·  " + bs.size() + " 本";
-                h.right = "点击进入";
-                h.action = new Runnable() {
-                    @Override public void run() {
-                        groupMode = true;
-                        curGroup = gname;
-                        render();
-                    }
-                };
-                rows.add(h);
-                int limit = (manageMode || !filter.isEmpty()) ? bs.size() : Math.min(2, bs.size());
-                for (int i = 0; i < limit; i++) rows.add(bookRow(bs.get(i)));
-                int rest = bs.size() - limit;
-                if (rest > 0) {
-                    TerminalList.Row<Book> more = new TerminalList.Row<Book>();
-                    more.text = "… 还有 " + rest + " 本，点击展开全部";
-                    more.dim = true;
-                    more.action = new Runnable() {
-                        @Override public void run() {
-                            groupMode = true;
-                            curGroup = gname;
-                            render();
-                        }
-                    };
-                    rows.add(more);
-                }
-            }
+            TerminalList.Row<Book> h = new TerminalList.Row<Book>();
+            h.header = true;
+            h.text = "全部书籍  ·  " + all.size() + " 本";
+            rows.add(h);
+            for (Book b : all) rows.add(bookRow(b));
         }
         list.setRows(rows);
         list.select(list.selectedIndex() >= 0 ? list.selectedIndex() : 0, false);
@@ -387,7 +325,6 @@ final class MainFrame extends JFrame implements Overlay.Host {
                 javax.swing.JPopupMenu pm = new javax.swing.JPopupMenu();
                 pm.add(mi("打开", new Runnable() { @Override public void run() { openBook(b); } }));
                 pm.addSeparator();
-                pm.add(mi("设置分组…", new Runnable() { @Override public void run() { pickGroupFor(b); } }));
                 pm.add(mi("重命名标题…", new Runnable() { @Override public void run() { renameBook(b); } }));
                 pm.addSeparator();
                 pm.add(mi("从书架移除（不删文件）", new Runnable() { @Override public void run() { confirmRemove(b); } }));
@@ -425,28 +362,6 @@ final class MainFrame extends JFrame implements Overlay.Host {
     }
 
     private static String safe(String s) { return s == null ? "" : s; }
-
-    private Map<String, List<Book>> groupByUser(List<Book> all) {
-        Map<String, List<Book>> out = new LinkedHashMap<>();
-        final Collator col = Collator.getInstance(Locale.CHINA);
-        Map<String, List<Book>> m = new TreeMap<>(new Comparator<String>() {
-            @Override public int compare(String a, String b) {
-                int c = col.compare(a, b);
-                return c != 0 ? c : a.compareTo(b);
-            }
-        });
-        List<Book> un = new ArrayList<>();
-        for (Book b : all) {
-            String k = b.group == null ? "" : b.group.trim();
-            if (k.isEmpty()) { un.add(b); continue; }
-            List<Book> l = m.get(k);
-            if (l == null) { l = new ArrayList<>(); m.put(k, l); }
-            l.add(b);
-        }
-        out.putAll(m);
-        if (!un.isEmpty()) out.put("（未分组）", un);
-        return out;
-    }
 
     // ---------------- 操作 ----------------
 
@@ -495,82 +410,6 @@ final class MainFrame extends JFrame implements Overlay.Host {
         Store.setShelfSort((Store.shelfSort() + 1) % SORT_NAMES.length);
         render();
         toast("排序：" + SORT_NAMES[Store.shelfSort()], Theme.ACCENT);
-    }
-
-    private void toggleManage() {
-        manageMode = !manageMode;
-        if (manageMode) { groupMode = false; curGroup = ""; }
-        render();
-    }
-
-    private void promptGroupForSelected() {
-        TerminalList.Row<Book> r = list.selectedRow();
-        if (r == null || r.data == null) {
-            toast("请先选中一本书", Theme.YELLOW);
-            return;
-        }
-        pickGroupFor(r.data);
-    }
-
-    private void pickGroupFor(final Book b) {
-        final List<String> groups = ShelfStore.groupNames();
-        List<TerminalList.Row<String>> rows = new ArrayList<>();
-        TerminalList.Row<String> h = new TerminalList.Row<>();
-        h.header = true;
-        h.text = "分组：" + b.title + "（当前：" + (b.group == null || b.group.isEmpty() ? "未分组" : b.group) + "）";
-        rows.add(h);
-        for (final String g : groups) {
-            TerminalList.Row<String> gr = new TerminalList.Row<>();
-            gr.text = g;
-            gr.action = new Runnable() {
-                @Override public void run() {
-                    ShelfStore.setGroup(b.path, g);
-                    overlay.close();
-                    render();
-                    toast("已分组到「" + g + "」", Theme.GREEN);
-                }
-            };
-            rows.add(gr);
-        }
-        TerminalList.Row<String> un = new TerminalList.Row<>();
-        un.text = "（取消分组）";
-        un.action = new Runnable() {
-            @Override public void run() {
-                ShelfStore.setGroup(b.path, "");
-                overlay.close();
-                render();
-                toast("已取消分组", Theme.GREEN);
-            }
-        };
-        rows.add(un);
-        TerminalList.Row<String> nw = new TerminalList.Row<>();
-        nw.text = "＋ 新建分组…";
-        nw.action = new Runnable() {
-            @Override public void run() {
-                SettingsPanel.promptText(overlay, "新建分组", "输入分组名（中文拼音序显示）", "", "确定", new java.util.function.Consumer<String>() {
-                    @Override public void accept(String name) {
-                        if (name == null || name.isEmpty()) { toast("分组名不能为空", Theme.YELLOW); return; }
-                        ShelfStore.setGroup(b.path, name);
-                        render();
-                        toast("已分组到「" + name + "」", Theme.GREEN);
-                    }
-                });
-            }
-        };
-        rows.add(nw);
-        final TerminalList<String> picker = new TerminalList<>();
-        picker.setShowIndex(false);
-        picker.setSingleClick(true);
-        picker.setListener(new TerminalList.Listener<String>() {
-            @Override public void onSelect(TerminalList.Row<String> row, int index) { }
-            @Override public void onActivate(TerminalList.Row<String> row, int index) { }
-            @Override public boolean onKey(int keyCode) { return false; }
-        });
-        picker.setRows(rows);
-        picker.select(1, false);
-        picker.setFocusable(true);
-        overlay.show("设置分组", "点击选择分组 · Esc 关闭", picker, null);
-        SwingUtilities.invokeLater(picker::requestFocusInWindow);
     }
 
     private void promptRenameForSelected() {
@@ -641,16 +480,6 @@ final class MainFrame extends JFrame implements Overlay.Host {
 
     private void onEscape() {
         if (filterVisible) { closeFilter(); return; }
-        if (groupMode) {
-            groupMode = false;
-            curGroup = "";
-            render();
-            return;
-        }
-        if (manageMode) {
-            manageMode = false;
-            render();
-        }
     }
 
     private void showSettings() {

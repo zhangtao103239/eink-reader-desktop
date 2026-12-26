@@ -41,22 +41,21 @@ public class CoreTest {
         System.out.println("offset " + off + " -> page " + pg + " startOffset " + sOff + " (<= " + off + ")");
         if (sOff > off) throw new RuntimeException("分页映射错误");
 
-        // 3) 进度 + 分组 + 书签 + 导出
+        // 3) 进度 + 书签 + 导出
         ShelfStore.updateProgress(b1.getAbsolutePath(), 1234, txt.length(), System.currentTimeMillis());
-        ShelfStore.setGroup(b1.getAbsolutePath(), "玄幻");
         ShelfStore.addBookmark(b1.getAbsolutePath(), 777);
         int exp = SyncStore.export();
         System.out.println("export=" + exp);
         String pj = new String(java.nio.file.Files.readAllBytes(SyncStore.file().toPath()), StandardCharsets.UTF_8);
         System.out.println("progress.json:\n" + pj.substring(0, Math.min(700, pj.length())));
-        if (!pj.contains("\"schema\":1") || !pj.contains("\"offset\":1234") || !pj.contains("\"group\":\"玄幻\"") || !pj.contains("\"bookmarks\":[777]"))
+        if (!pj.contains("\"schema\":1") || !pj.contains("\"offset\":1234") || !pj.contains("\"bookmarks\":[777]"))
             throw new RuntimeException("progress.json 字段不对");
         if (!pj.contains("\"chars\":" + txt.length())) throw new RuntimeException("chars 不对");
 
         // 4) 合并远端进度（lastRead 更新胜出 + 书签并集）
         String remote = "{\"schema\":1,\"books\":[{\"path\":\"/other/device/测试小说.txt\",\"title\":\"测试小说\",\"name\":\"测试小说.txt\",\"size\":" + b1.length()
                 + ",\"mtime\":0,\"offset\":2000,\"chars\":" + txt.length() + ",\"lastRead\":" + (System.currentTimeMillis() + 5000)
-                + ",\"group\":\"\",\"bookmarks\":[888]}]}";
+                + ",\"bookmarks\":[888]}]}";
         Object root = Json.parse(remote);
         int merged = ShelfStore.merge(Json.arr(Json.obj(root).get("books")));
         Book b1now = ShelfStore.find(b1.getAbsolutePath());
