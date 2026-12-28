@@ -62,7 +62,9 @@ cd ~/workspace/eink-reader-desktop
 - **主题**：默认浅色白底（`#ffffff` 底 / `#1f2328` 字 / `#0969da` 强调）；设置里可一键切「深色终端风」（`#1c2128` 底 / `#d0d7e2` 字 / `#4cc9d6` 强调 / `#7ee787` 成功），全局实时生效并保存到 `settings.json`。
 - **听书**（桌面端 v2.11.0，纯 JDK 实现，零第三方依赖）：
   - MiMo TTS（`mimo-v2.5-tts`，直连 `https://api.xiaomimimo.com/v1/chat/completions`，PCM16 24kHz 单声道，`SourceDataLine` 流式播放）；API Key 在 `设置 → 听书` 里填写（只存本机 `settings.json`，不内置任何 Key）
-  - **音色映射**（与安卓端 v2.10.1 一致，全部预置音色，不用 voicedesign、不带 user 指令）：旁白→白桦；幼儿女性→冰糖；女性对话→茉莉；其余/未知→苏打。桌面端无内嵌 ONNX 分类模型，说话人用上下文关键词启发式判断（小女孩/稚嫩…→冰糖；她/姑娘/小姐/姐/妹/妈…→茉莉；否则苏打）
+  - 依赖说明：jar 约 19.5MB（含模型 10.7MB + ONNX Runtime 类与 Linux 原生库）；构建需要 `libs/onnxruntime-1.20.0.jar`（已加入 .gitignore，从 Maven 中央仓库/阿里云镜像下载）
+  - **音色映射**（与安卓端 v2.10.1 一致，全部预置音色，不用 voicedesign、不带 user 指令）：旁白→白桦；幼儿女性→冰糖；青年/老年女性→茉莉；其余/未知→苏打；非角色（拟声、内心独白等）合回旁白
+  - **内嵌 ONNX 说话人分类模型**：复用安卓端 `VoiceClassifier`（MiniRBT-H256 多任务 int8，`src/resources/tts/model_int8.onnx` + `vocab.txt`）+ `BertTokenizer`，ONNX Runtime Java 1.20.0（`libs/onnxruntime-1.20.0.jar`，构建时解出类与 linux-aarch64 / linux-x64 原生库打进 jar），与安卓端同一分类逻辑、无自写启发式
   - 按引号「“…”」拆朗读单元（引号内 <3 字不拆，合回旁白），超长按句末切到 ≤100 字；2 并发预取池，单段失败自动重试 1 次
   - 听书时自动跟随朗读进度翻页；播放中禁止手动翻页（暂停后可翻）；读完本章自动翻下一章继续（`设置 → 听书` 里可关）；读到全书尽头自动停止
   - 工具栏「听书 L」两态：未播放显示「听书 L」，播放/暂停中显示「停止听书」；快捷键 `L` 同效；退出阅读页自动停止
@@ -87,6 +89,8 @@ SettingsPanel.java 设置/字体选择/文本输入浮层
 SyncControls.java  同步操作区（共享/发现/导入导出）
 Theme.java         主题配色（浅色白底 / 深色终端风，全局实时切换）
 TtsPlayer.java     听书：MiMo TTS 流式播放、引号拆分、预置音色映射、自动翻页回调
+VoiceClassifier.java 内嵌 ONNX 说话人分类（与安卓端同模型同模板）
+BertTokenizer.java  中文 BERT 分词（逐字 + 英文数字成词）
 Ui.java            扁平按钮、输入框、深色滚动条
 Fonts.java         中文字体自动选择、导入字体
 Chrome.java        标题栏/状态栏/省略号等公共绘制

@@ -58,6 +58,8 @@ final class TtsPlayer {
         String text;
         int start;          // 相对提交文本的起始偏移
         boolean dialogue;
+        String label;       // 分类结果（幼儿女性/青年男性/…）；null = 未识别
+        boolean narratorRead; // 分类为"非角色"→ 不换音色，合回旁白
         String voice;
     }
 
@@ -224,7 +226,11 @@ final class TtsPlayer {
 
     // ---------------- 切分与音色 ----------------
 
-    /** 切分朗读单元：按引号拆旁白/对话（引号内 <3 字不拆），超长再按句末切，相邻旁白合并 */
+    /** 置信度低于此值按「未识别」处理（苏打），避免低置信结果乱换音色 */
+    private static final float CONF_FALLBACK = 0.35f;
+
+    /** 切分朗读单元：按引号拆旁白/对话（引号内 <3 字不拆），超长再按句末切，相邻旁白合并；
+     *  对话说话人类别用内嵌 ONNX 模型（VoiceClassifier）判断，非角色/低置信度合回旁白或走苏打。 */
     static List<Unit> splitUnits(String text, int from, int to) {
         List<Unit> out = new ArrayList<>();
         if (text == null || text.isEmpty()) return out;
@@ -244,9 +250,24 @@ final class TtsPlayer {
                 split.add(u);
             }
         }
+        // 分类：对话单元判说话人类别；非角色（拟声/内心独白等）→ 不换音色，合回旁白
+        VoiceClassifier vc = VoiceClassifier.get();
+        for (Unit u : split) {
+            if (!u.dialogue) continue;
+            VoiceClassifier.Result r = vc == null ? null : vc.classify(paragraphAround(text, u), u.text);
+            if (r == null || r.conf < CONF_FALLBACK) {
+                u.label = null;                 // 未识别 → 苏打
+            } else if ("non_dialogue".equals(r.quoteClass)) {
+                u.narratorRead = true;          // 非角色 → 合回旁白
+            } else {
+                u.label = r.label;
+            }
+        }
+        // 合并相邻旁白 + 非角色单元
         Unit acc = null;
         for (Unit u : split) {
-            if (!u.dialogue) {
+            boolean narr = !u.dialogue || u.narratorRead;
+            if (narr) {
                 if (acc == null) {
                     acc = new Unit();
                     acc.start = u.start;
@@ -272,10 +293,30 @@ final class TtsPlayer {
             if (!u.dialogue) {
                 u.voice = NARRATOR_VOICE;
             } else {
-                u.voice = dialogueVoice(text, u);
+                u.voice = voiceForLabel(u.label);
             }
         }
         return out;
+    }
+
+    /** 类别 → 预置音色（与安卓端 v2.10.1 一致） */
+    static String voiceForLabel(String label) {
+        if (label == null) return MALE_VOICE;
+        switch (label) {
+            case "幼儿女性": return CHILD_FEMALE_VOICE;
+            case "青年女性":
+            case "老年女性": return FEMALE_VOICE;
+            default: return MALE_VOICE;
+        }
+    }
+
+    /** 该段所在整段文字（按换行取段落），供分类模型输入 */
+    private static String paragraphAround(String text, Unit u) {
+        int a = Math.max(0, Math.min(u.start, text.length()));
+        int b = Math.min(text.length(), u.start + u.text.length());
+        while (a > 0 && text.charAt(a - 1) != '\n') a--;
+        while (b < text.length() && text.charAt(b) != '\n') b++;
+        return text.substring(a, b);
     }
 
     /** 按引号拆：引号外→旁白，引号内→对话（去引号）；引号内 <3 字不拆 */
@@ -336,53 +377,17 @@ final class TtsPlayer {
             if (e2 > start) out.add(new int[]{start, e2});
             start = end;
         }
-        return out;
-    }
-
-    /** 启发式判断对话说话人应使用的预置音色（旁白另算） */
-    static String dialogueVoice(String text, Unit u) {
-        String ctx = contextAround(text, u);
-        if (containsAny(ctx, "小女孩", "小姑娘", "女童", "丫头", "稚嫩", "奶音", "幼女", "宝宝")) {
-            return CHILD_FEMALE_VOICE;
+        // 合并相邻短段
+        if (out.isEmpty()) return out;
+        List<int[]> merged = new ArrayList<>();
+        int[] cur = out.get(0);
+        for (int i = 1; i < out.size(); i++) {
+            int[] nx = out.get(i);
+            if (nx[1] - cur[0] <= maxLen) cur = new int[]{cur[0], nx[1]};
+            else { merged.add(cur); cur = nx; }
         }
-        if (containsAny(ctx, "她", "姑娘", "小姐", "夫人", "太太", "婆婆", "姨", "姐", "妹", "妈", "娘", "妻", "女")) {
-            return FEMALE_VOICE;
-        }
-        return MALE_VOICE;
-    }
-
-    /** 引号前最后一句 + 引号后第一句，去掉引号内容，用来判断说话人 */
-    static String contextAround(String text, Unit u) {
-        int end = Math.min(text.length(), u.start + u.text.length());
-        int a = Math.max(0, u.start - 80);
-        String before = text.substring(a, Math.max(a, u.start));
-        int cut = lastIndexOfAny(before, "。！？!?\n");
-        if (cut >= 0) before = before.substring(cut + 1);
-        int b = Math.min(text.length(), end + 40);
-        String after = text.substring(Math.min(end, b), b);
-        int c2 = indexOfAny(after, "。！？!?\n");
-        if (c2 >= 0) after = after.substring(0, c2 + 1);
-        return (before + after).replace('\u201c', ' ').replace('\u201d', ' ').trim();
-    }
-
-    private static boolean containsAny(String s, String... keys) {
-        if (s == null) return false;
-        for (String k : keys) if (s.contains(k)) return true;
-        return false;
-    }
-
-    private static int lastIndexOfAny(String s, String any) {
-        for (int i = s.length() - 1; i >= 0; i--) {
-            if (any.indexOf(s.charAt(i)) >= 0) return i;
-        }
-        return -1;
-    }
-
-    private static int indexOfAny(String s, String any) {
-        for (int i = 0; i < s.length(); i++) {
-            if (any.indexOf(s.charAt(i)) >= 0) return i;
-        }
-        return -1;
+        merged.add(cur);
+        return merged;
     }
 
     // ---------------- 取音频 ----------------
