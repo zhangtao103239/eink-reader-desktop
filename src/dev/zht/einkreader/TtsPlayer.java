@@ -61,6 +61,8 @@ final class TtsPlayer {
         String label;       // 分类结果（幼儿女性/青年男性/…）；null = 未识别
         boolean narratorRead; // 分类为"非角色"→ 不换音色，合回旁白
         String voice;
+        boolean heading;    // 章节标题行：独立成一个朗读单元
+        int gapAfterMs;     // 本单元播完后的静音间隔（标题 450 / 段落 320 / 章末 300）
     }
 
     private final Listener listener;
@@ -229,29 +231,70 @@ final class TtsPlayer {
     /** 置信度低于此值按「未识别」处理（苏打），避免低置信结果乱换音色 */
     private static final float CONF_FALLBACK = 0.35f;
 
-    /** 切分朗读单元：按引号拆旁白/对话（引号内 <3 字不拆），超长再按句末切，相邻旁白合并；
-     *  对话说话人类别用内嵌 ONNX 模型（VoiceClassifier）判断，非角色/低置信度合回旁白或走苏打。 */
+    /** 切分朗读单元：按行处理（章节标题行独立成单元，不和正文合并；每行内按引号拆旁白/对话，
+     *  引号内 <3 字不拆，超长按句末切到 ≤100 字；相邻旁白/非角色合并）；分类用内嵌 ONNX 模型。 */
     static List<Unit> splitUnits(String text, int from, int to) {
         List<Unit> out = new ArrayList<>();
         if (text == null || text.isEmpty()) return out;
+        VoiceClassifier vc = VoiceClassifier.get();
+        int n = Math.min(text.length(), to), pos = from;
+        while (pos <= n) {
+            int nl = text.indexOf('\n', pos);
+            int le = (nl < 0 || nl > n) ? n : nl;
+            if (le > pos) {
+                String line = text.substring(pos, le);
+                if (!line.trim().isEmpty()) {
+                    if (ChapterSplitter.isHeading(line)) {
+                        Unit h = makeUnit(text, pos, le, false);
+                        if (h != null) { h.heading = true; out.add(h); }
+                    } else {
+                        out.addAll(splitLine(text, pos, le, vc));
+                    }
+                }
+            }
+            if (nl < 0) break;
+            pos = nl + 1;
+        }
+        // 单元间隔：标题后 450ms；换行（段落）后 320ms；章末 300ms
+        for (int i = 0; i < out.size(); i++) {
+            Unit u = out.get(i);
+            if (u.heading) { u.gapAfterMs = 450; continue; }
+            if (i == out.size() - 1) { u.gapAfterMs = 300; continue; }
+            int uEnd = u.start + u.text.length();
+            int nextStart = out.get(i + 1).start;
+            if (nextStart > uEnd) {
+                String between = text.substring(Math.min(uEnd, text.length()), Math.min(nextStart, text.length()));
+                if (between.indexOf('\n') >= 0) u.gapAfterMs = 320;
+            }
+        }
+        for (Unit u : out) {
+            if (!u.dialogue) {
+                u.voice = NARRATOR_VOICE;
+            } else {
+                u.voice = voiceForLabel(u.label);
+            }
+        }
+        return out;
+    }
+
+    /** 单行内切分：引号拆旁白/对话 → 超长句末切 → ONNX 分类 → 行内合并相邻旁白 */
+    private static List<Unit> splitLine(String text, int from, int to, VoiceClassifier vc) {
         List<Unit> raw = new ArrayList<>();
         splitByQuote(text, from, to, raw);
         List<Unit> split = new ArrayList<>();
         for (Unit u : raw) {
             if (u.text.length() > MAX_SEG) {
                 for (int[] sp : splitSpans(u.text, MAX_SEG)) {
-                    Unit n = new Unit();
-                    n.text = u.text.substring(sp[0], sp[1]);
-                    n.start = u.start + sp[0];
-                    n.dialogue = u.dialogue;
-                    split.add(n);
+                    Unit nu = new Unit();
+                    nu.text = u.text.substring(sp[0], sp[1]);
+                    nu.start = u.start + sp[0];
+                    nu.dialogue = u.dialogue;
+                    split.add(nu);
                 }
             } else {
                 split.add(u);
             }
         }
-        // 分类：对话单元判说话人类别；非角色（拟声/内心独白等）→ 不换音色，合回旁白
-        VoiceClassifier vc = VoiceClassifier.get();
         for (Unit u : split) {
             if (!u.dialogue) continue;
             VoiceClassifier.Result r = vc == null ? null : vc.classify(paragraphAround(text, u), u.text);
@@ -263,7 +306,7 @@ final class TtsPlayer {
                 u.label = r.label;
             }
         }
-        // 合并相邻旁白 + 非角色单元
+        List<Unit> out = new ArrayList<>();
         Unit acc = null;
         for (Unit u : split) {
             boolean narr = !u.dialogue || u.narratorRead;
@@ -288,14 +331,6 @@ final class TtsPlayer {
             }
         }
         if (acc != null) out.add(acc);
-
-        for (Unit u : out) {
-            if (!u.dialogue) {
-                u.voice = NARRATOR_VOICE;
-            } else {
-                u.voice = voiceForLabel(u.label);
-            }
-        }
         return out;
     }
 
@@ -345,14 +380,19 @@ final class TtsPlayer {
     }
 
     private static void addUnit(List<Unit> out, String text, int a, int b, boolean dialogue) {
+        Unit u = makeUnit(text, a, b, dialogue);
+        if (u != null) out.add(u);
+    }
+
+    private static Unit makeUnit(String text, int a, int b, boolean dialogue) {
         while (a < b && Character.isWhitespace(text.charAt(a))) a++;
         while (b > a && Character.isWhitespace(text.charAt(b - 1))) b--;
-        if (b <= a) return;
+        if (b <= a) return null;
         Unit u = new Unit();
         u.text = text.substring(a, b);
         u.start = a;
         u.dialogue = dialogue;
-        out.add(u);
+        return u;
     }
 
     /** 按句末标点/长度切段，每段尽量在句末结束且不超过 maxLen */
@@ -595,6 +635,21 @@ final class TtsPlayer {
                 totalFrames += unitFrames;
                 int endOff = baseOffset + u.start + u.text.length();
                 if (endOff > lastProgress) { fireProgress(endOff); lastProgress = endOff; }
+                // 单元间的静音停顿：标题后 450ms / 换段落后 320ms / 章末 300ms
+                int gapMs = u.gapAfterMs;
+                if (gapMs > 0 && alive(gen)) {
+                    int gapBytes = gapMs * SR * 2 / 1000;
+                    byte[] silence = new byte[Math.min(gapBytes, 8192)];
+                    int left = gapBytes;
+                    while (left > 0 && alive(gen)) {
+                        int chunkLen = Math.min(left, silence.length);
+                        while (paused && alive(gen)) sleepQuiet(30);
+                        if (!alive(gen)) break;
+                        l.write(silence, 0, chunkLen);
+                        left -= chunkLen;
+                    }
+                    totalFrames += gapBytes / 2;
+                }
             }
 
             if (alive(gen)) {

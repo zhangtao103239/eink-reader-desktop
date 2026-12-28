@@ -26,7 +26,7 @@ public class TtsTest {
             if (TtsPlayer.NARRATOR_VOICE.equals(u.voice)) hasBai = true;
             if (u.text.length() > 100) throw new RuntimeException("单元过长：" + u.text.length());
         }
-        if (dialogue != 3 || narrator != 4) throw new RuntimeException("拆分数量不对 dialogue=" + dialogue + " narrator=" + narrator);
+        if (dialogue != 3 || narrator != 5) throw new RuntimeException("拆分数量不对 dialogue=" + dialogue + " narrator=" + narrator);
         if (!hasBai) throw new RuntimeException("旁白应为白桦");
         System.out.println("voices: 白桦=" + hasBai + " 冰糖=" + hasBing + " 茉莉=" + hasMo + " 苏打=" + hasSoda);
 
@@ -47,6 +47,21 @@ public class TtsTest {
         List<TtsPlayer.Unit> f = TtsPlayer.splitUnits("“你怎么才来呀？”姑娘笑着问。", 0, "“你怎么才来呀？”姑娘笑着问。".length());
         System.out.println("female dialogue voice=" + f.get(0).voice + " text=" + f.get(0).text);
         if (!TtsPlayer.FEMALE_VOICE.equals(f.get(0).voice)) throw new RuntimeException("女性对话应为茉莉");
+
+                // 章节标题独立成单元 + 段落间隔
+        String chText = "第一章 开端\n“你今天怎么来了？”少女抬起头。\n“哼。”少年说。\n第二段旁白。\n第二章 后续\n正文开始。\n";
+        List<TtsPlayer.Unit> us2 = TtsPlayer.splitUnits(chText, 0, chText.length());
+        boolean sawHeading = false;
+        for (TtsPlayer.Unit u : us2) {
+            System.out.println((u.heading ? "[标题]" : (u.dialogue ? "[对话]" : "[旁白]")) + " voice=" + u.voice
+                    + " gap=" + u.gapAfterMs + " -> " + u.text.replace("\n", " "));
+            if (u.text.equals("第一章 开端")) {
+                sawHeading = true;
+                if (!u.heading || u.gapAfterMs != 450) throw new RuntimeException("标题单元间隔应为 450ms");
+                if (u.voice == null) throw new RuntimeException("标题应有音色");
+            }
+        }
+        if (!sawHeading) throw new RuntimeException("章节标题应独立成单元");
 
         System.out.println("TTS TESTS PASSED");
     }

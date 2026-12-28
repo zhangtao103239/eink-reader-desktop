@@ -59,6 +59,7 @@ final class ReaderFrame extends JFrame implements PageView.Listener, Overlay.Hos
     private TtsPlayer tts;
     private Ui.Btn ttsToolbarBtn;
     private boolean ttsAutoNext = false;   // 本次听书是否自动续下一章
+    private int ttsChapter = -1;           // 当前提交给 TTS 的章号（章末进度不会污染这个值）
 
     private final TtsPlayer.Listener ttsListener = new TtsPlayer.Listener() {
         @Override public void onState(int state) {
@@ -75,11 +76,17 @@ final class ReaderFrame extends JFrame implements PageView.Listener, Overlay.Hos
             SwingUtilities.invokeLater(new Runnable() {
                 @Override public void run() {
                     if (!ttsAutoNext || !Store.ttsAutoNext()) { updateTtsUi(TtsPlayer.S_IDLE); return; }
-                    if (curChapter + 1 < chapters.size()) {
-                        openChapter(curChapter + 1, 0);
+                    // 章末进度偏移等于下一章 start，syncPageToOffset 可能已把 curChapter 推到下一章；
+                    // 用提交 TTS 时的 ttsChapter 续下一章，否则会跳章/误判末尾而停止。
+                    int cur = ttsChapter >= 0 ? ttsChapter : curChapter;
+                    int next = cur + 1;
+                    if (next < chapters.size()) {
+                        ttsChapter = next;
+                        openChapter(next, 0);
                         startTts(true);
                     } else {
                         ttsAutoNext = false;
+                        ttsChapter = -1;
                         updateTtsUi(TtsPlayer.S_IDLE);
                         flashStatus("全书读完了");
                     }
@@ -90,6 +97,7 @@ final class ReaderFrame extends JFrame implements PageView.Listener, Overlay.Hos
             SwingUtilities.invokeLater(new Runnable() {
                 @Override public void run() {
                     ttsAutoNext = false;
+                    ttsChapter = -1;
                     updateTtsUi(TtsPlayer.S_IDLE);
                     flashStatus("听书失败：" + msg);
                 }
@@ -800,6 +808,7 @@ final class ReaderFrame extends JFrame implements PageView.Listener, Overlay.Hos
 
     private void stopTts() {
         ttsAutoNext = false;
+        ttsChapter = -1;
         if (tts != null) tts.stop();
         updateTtsUi(TtsPlayer.S_IDLE);
         flashStatus("听书已停止");
@@ -821,6 +830,7 @@ final class ReaderFrame extends JFrame implements PageView.Listener, Overlay.Hos
             flashStatus("本章没有可朗读的文字");
             return;
         }
+        ttsChapter = curChapter;
         ttsAutoNext = true;
         tts.start(rest, pStart, key);
         updateTtsUi(TtsPlayer.S_WORKING);
@@ -831,6 +841,10 @@ final class ReaderFrame extends JFrame implements PageView.Listener, Overlay.Hos
     private void syncPageToOffset(int g) {
         if (text == null || curLayout == null || chapters.isEmpty()) return;
         g = Math.max(0, Math.min(g, Math.max(0, text.length() - 1)));
+        if (ttsChapter >= 0 && ttsChapter < chapters.size()) {
+            int chEnd = chapters.get(ttsChapter).end;
+            if (g >= chEnd) g = Math.max(chapters.get(ttsChapter).start, chEnd - 1);
+        }
         int ci = chapterIndexFor(g);
         if (ci != curChapter) {
             openChapter(ci, 0);
