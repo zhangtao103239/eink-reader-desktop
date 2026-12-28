@@ -1,0 +1,53 @@
+package dev.zht.einkreader;
+
+import java.util.ArrayList;
+import java.util.List;
+
+public class TtsTest {
+    public static void main(String[] a) {
+        String text = "第一章 开端\n"
+                + "“你今天怎么来了？”少女抬起头，眼睛亮亮的。\n"
+                + "“哼，来看看你死了没有。”少年冷哼一声。\n"
+                + "“爷爷，我要吃糖！”小女孩拉着他的衣角。\n"
+                + "旁白继续说：“好。”他说。\n";
+        List<TtsPlayer.Unit> us = TtsPlayer.splitUnits(text, 0, text.length());
+        System.out.println("units=" + us.size());
+        for (TtsPlayer.Unit u : us) {
+            System.out.println((u.dialogue ? "对话" : "旁白") + " voice=" + u.voice + " start=" + u.start
+                    + " -> [" + u.text.replace("\n", "\\n") + "]");
+        }
+        int dialogue = 0, narrator = 0;
+        boolean hasBing = false, hasMo = false, hasSoda = false, hasBai = false;
+        for (TtsPlayer.Unit u : us) {
+            if (u.dialogue) dialogue++; else narrator++;
+            if (TtsPlayer.CHILD_FEMALE_VOICE.equals(u.voice)) hasBing = true;
+            if (TtsPlayer.FEMALE_VOICE.equals(u.voice)) hasMo = true;
+            if (TtsPlayer.MALE_VOICE.equals(u.voice)) hasSoda = true;
+            if (TtsPlayer.NARRATOR_VOICE.equals(u.voice)) hasBai = true;
+            if (u.text.length() > 100) throw new RuntimeException("单元过长：" + u.text.length());
+        }
+        if (dialogue != 3 || narrator != 4) throw new RuntimeException("拆分数量不对 dialogue=" + dialogue + " narrator=" + narrator);
+        if (!hasBai) throw new RuntimeException("旁白应为白桦");
+        System.out.println("voices: 白桦=" + hasBai + " 冰糖=" + hasBing + " 茉莉=" + hasMo + " 苏打=" + hasSoda);
+
+        // 短引号（<3字）不拆
+        List<TtsPlayer.Unit> shortU = TtsPlayer.splitUnits("他说“好”，然后走了。", 0, "他说“好”，然后走了。".length());
+        System.out.println("short units=" + shortU.size() + " first=" + shortU.get(0).voice);
+        if (shortU.size() != 1 || !TtsPlayer.NARRATOR_VOICE.equals(shortU.get(0).voice))
+            throw new RuntimeException("短引号应合回旁白");
+
+        // 超长旁白切段
+        StringBuilder big = new StringBuilder();
+        for (int i = 0; i < 40; i++) big.append("这是一段很长的旁白文字，用来测试按句末切分。");
+        List<TtsPlayer.Unit> longU = TtsPlayer.splitUnits(big.toString(), 0, big.length());
+        for (TtsPlayer.Unit u : longU) if (u.text.length() > 100) throw new RuntimeException("超长未切分");
+        System.out.println("long paragraph split into " + longU.size() + " units");
+
+        // 三字以上女性对话 → 茉莉
+        List<TtsPlayer.Unit> f = TtsPlayer.splitUnits("“你怎么才来呀？”姑娘笑着问。", 0, "“你怎么才来呀？”姑娘笑着问。".length());
+        System.out.println("female dialogue voice=" + f.get(0).voice + " text=" + f.get(0).text);
+        if (!TtsPlayer.FEMALE_VOICE.equals(f.get(0).voice)) throw new RuntimeException("女性对话应为茉莉");
+
+        System.out.println("TTS TESTS PASSED");
+    }
+}

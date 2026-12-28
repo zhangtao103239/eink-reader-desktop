@@ -55,6 +55,48 @@ final class ReaderFrame extends JFrame implements PageView.Listener, Overlay.Hos
     private int panelTab = TAB_TOC;
     private String searchQuery = "";
 
+    // 听书
+    private TtsPlayer tts;
+    private Ui.Btn ttsToolbarBtn;
+    private boolean ttsAutoNext = false;   // 本次听书是否自动续下一章
+
+    private final TtsPlayer.Listener ttsListener = new TtsPlayer.Listener() {
+        @Override public void onState(int state) {
+            SwingUtilities.invokeLater(new Runnable() {
+                @Override public void run() { updateTtsUi(state); }
+            });
+        }
+        @Override public void onProgress(int globalOffset) {
+            SwingUtilities.invokeLater(new Runnable() {
+                @Override public void run() { syncPageToOffset(globalOffset); }
+            });
+        }
+        @Override public void onDone() {
+            SwingUtilities.invokeLater(new Runnable() {
+                @Override public void run() {
+                    if (!ttsAutoNext || !Store.ttsAutoNext()) { updateTtsUi(TtsPlayer.S_IDLE); return; }
+                    if (curChapter + 1 < chapters.size()) {
+                        openChapter(curChapter + 1, 0);
+                        startTts(true);
+                    } else {
+                        ttsAutoNext = false;
+                        updateTtsUi(TtsPlayer.S_IDLE);
+                        flashStatus("全书读完了");
+                    }
+                }
+            });
+        }
+        @Override public void onError(String msg) {
+            SwingUtilities.invokeLater(new Runnable() {
+                @Override public void run() {
+                    ttsAutoNext = false;
+                    updateTtsUi(TtsPlayer.S_IDLE);
+                    flashStatus("听书失败：" + msg);
+                }
+            });
+        }
+    };
+
     ReaderFrame(String path, Runnable onExit) {
         super("墨水阅读");
         this.path = path;
@@ -96,6 +138,8 @@ final class ReaderFrame extends JFrame implements PageView.Listener, Overlay.Hos
         toolbar.add(Ui.btn("下一章", new Runnable() { @Override public void run() { openChapter(curChapter + 1, 0); } }));
         toolbar.add(Ui.btn("搜索", new Runnable() { @Override public void run() { showPanel(TAB_SEARCH); } }));
         toolbar.add(Ui.btn("设置", new Runnable() { @Override public void run() { showSettings(); } }));
+        ttsToolbarBtn = Ui.btn("听书 L", new Runnable() { @Override public void run() { onTtsButton(); } });
+        toolbar.add(ttsToolbarBtn);
         toolbar.add(Ui.btn("回书架", new Runnable() { @Override public void run() { exitReader(); } }));
         toolbar.setVisible(false);
         toolbar.setSize(100, 44);
@@ -151,6 +195,7 @@ final class ReaderFrame extends JFrame implements PageView.Listener, Overlay.Hos
         bindKey(im, am, KeyEvent.VK_ESCAPE, "esc", new Runnable() { @Override public void run() { onEscape(); } });
         // 工具栏常用操作按键（间隔式，避免一大片排在一起）
         bindKey(im, am, KeyEvent.VK_M, "menu", new Runnable() { @Override public void run() { onMenu(); } });
+        bindKey(im, am, KeyEvent.VK_L, "tts", new Runnable() { @Override public void run() { onTtsButton(); } });
     }
 
     private boolean typing() {
@@ -246,6 +291,8 @@ final class ReaderFrame extends JFrame implements PageView.Listener, Overlay.Hos
         applyStyle();
         if (pageView.getWidth() > 0 && pageView.getHeight() > 0) relayout(offset);
         ShelfStore.updateProgress(path, offset, text.length(), System.currentTimeMillis());
+        ensureTts();
+        updateTtsUi(TtsPlayer.S_IDLE);
         pageView.requestFocusInWindow();
     }
 
@@ -345,6 +392,7 @@ final class ReaderFrame extends JFrame implements PageView.Listener, Overlay.Hos
 
     @Override public void onNext() {
         if (overlay.isActive()) return;
+        if (tts != null && tts.isRunning() && !tts.isPaused()) { flashStatus("听书中，请先停止听书再翻页"); return; }
         if (curLayout == null) return;
         if (curPage + 1 < curLayout.pageCount) {
             curPage++;
@@ -357,6 +405,7 @@ final class ReaderFrame extends JFrame implements PageView.Listener, Overlay.Hos
 
     @Override public void onPrev() {
         if (overlay.isActive()) return;
+        if (tts != null && tts.isRunning() && !tts.isPaused()) { flashStatus("听书中，请先停止听书再翻页"); return; }
         if (curLayout == null) return;
         if (curPage > 0) {
             curPage--;
@@ -721,6 +770,80 @@ final class ReaderFrame extends JFrame implements PageView.Listener, Overlay.Hos
         });
     }
 
+    // ---------------- 听书 ----------------
+
+    private void ensureTts() {
+        if (tts == null) tts = new TtsPlayer(ttsListener);
+    }
+
+    private void updateTtsUi(int state) {
+        if (ttsToolbarBtn == null) return;
+        boolean running = state != TtsPlayer.S_IDLE;
+        String label = running ? "停止听书" : "听书 L";
+        if (!label.equals(ttsToolbarBtn.getText())) {
+            ttsToolbarBtn.setText(label);
+            ttsToolbarBtn.revalidate();
+            if (toolbarVisible) layoutChildren();
+        }
+        ttsToolbarBtn.setAccent(running);
+    }
+
+    /** 听书按钮：未播放→从当前页开始；播放/暂停中→停止 */
+    private void onTtsButton() {
+        ensureTts();
+        if (tts.isRunning()) {
+            stopTts();
+        } else {
+            startTts(false);
+        }
+    }
+
+    private void stopTts() {
+        ttsAutoNext = false;
+        if (tts != null) tts.stop();
+        updateTtsUi(TtsPlayer.S_IDLE);
+        flashStatus("听书已停止");
+    }
+
+    private void startTts(boolean fromAuto) {
+        if (text == null || curLayout == null || chapters.isEmpty()) return;
+        String key = Store.ttsKey();
+        if (!fromAuto && (key == null || key.trim().isEmpty())) {
+            flashStatus("请先在设置里填写听书 API Key");
+            showSettings();
+            return;
+        }
+        ChapterSplitter.Chapter ch = chapters.get(curChapter);
+        int pStart = ch.start + Math.max(0, Paginator.startOffsetOfPage(curLayout, curPage));
+        pStart = Math.max(ch.start, Math.min(pStart, ch.end));
+        String rest = text.substring(pStart, ch.end);
+        if (rest.trim().isEmpty()) {
+            flashStatus("本章没有可朗读的文字");
+            return;
+        }
+        ttsAutoNext = true;
+        tts.start(rest, pStart, key);
+        updateTtsUi(TtsPlayer.S_WORKING);
+        flashStatus("开始听书（旁白白桦 / 女声茉莉 / 女童冰糖 / 男声苏打）");
+    }
+
+    /** 跟随朗读进度翻页（不保存进度，避免把阅读进度写成 TTS 位置之后其实没读到的页） */
+    private void syncPageToOffset(int g) {
+        if (text == null || curLayout == null || chapters.isEmpty()) return;
+        g = Math.max(0, Math.min(g, Math.max(0, text.length() - 1)));
+        int ci = chapterIndexFor(g);
+        if (ci != curChapter) {
+            openChapter(ci, 0);
+        }
+        if (curLayout == null) return;
+        int local = g - chapters.get(curChapter).start;
+        int pg = Paginator.pageForOffset(curLayout, local);
+        if (pg != curPage) {
+            curPage = pg;
+            updatePage();
+        }
+    }
+
     private void showSettings() {
         toolbarVisible = false;
         toolbar.setVisible(false);
@@ -752,6 +875,7 @@ final class ReaderFrame extends JFrame implements PageView.Listener, Overlay.Hos
     // ---------------- 退出 ----------------
 
     private void exitReader() {
+        if (tts != null) tts.stop();
         saveProgress();
         SyncStore.export();
         dispose();

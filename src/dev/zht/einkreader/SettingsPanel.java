@@ -96,6 +96,13 @@ final class SettingsPanel {
 
     private static String fmt(int v, String suffix) { return v + (suffix == null ? "" : suffix); }
 
+    private static String maskKey(String k) {
+        if (k == null) return "";
+        String t = k.trim();
+        if (t.length() <= 8) return "****";
+        return t.substring(0, 4) + "…" + t.substring(t.length() - 4);
+    }
+
     private static JPanel stepperFloat(String label, Supplier<Float> get, java.util.function.Consumer<Float> set,
                                        float min, float max, float step, Callback cb) {
         JPanel p = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 2));
@@ -230,6 +237,33 @@ final class SettingsPanel {
                 })
         );
         body.add(frow);
+
+        body.add(Box.createVerticalStrut(14));
+        body.add(strong("听书（MiMo TTS）", 15));
+        body.add(dim("旁白白桦 / 幼儿女性冰糖 / 女性茉莉 / 其余苏打；全部预置音色，不带 user 指令", 13));
+        body.add(Box.createVerticalStrut(4));
+        final JLabel ttsKeyLabel = dim("API Key：" + (Store.ttsKey().isEmpty() ? "未填写" : maskKey(Store.ttsKey())), 14);
+        body.add(ttsKeyLabel);
+        body.add(rowPanel(
+                Ui.btn("填写 API Key…", new Runnable() {
+                    @Override public void run() {
+                        promptText(overlay, "听书 API Key", "MiMo TTS API Key（仅保存在本机 settings.json）",
+                                Store.ttsKey(), "保存", new java.util.function.Consumer<String>() {
+                                    @Override public void accept(String v) {
+                                        Store.setTtsKey(v);
+                                        ttsKeyLabel.setText("API Key：" + (Store.ttsKey().isEmpty() ? "未填写" : maskKey(Store.ttsKey())));
+                                    }
+                                });
+                    }
+                }),
+                Ui.btn("清空 Key", new Runnable() {
+                    @Override public void run() {
+                        Store.setTtsKey("");
+                        ttsKeyLabel.setText("API Key：未填写");
+                    }
+                })
+        ));
+        body.add(toggle("读完整章自动翻下一章续播", Store::ttsAutoNext, Store::setTtsAutoNext, cb, "开", "关"));
 
         body.add(Box.createVerticalStrut(14));
         body.add(strong("同步（与安卓端同协议）", 15));

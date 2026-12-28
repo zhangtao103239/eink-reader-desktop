@@ -1,0 +1,632 @@
+package dev.zht.einkreader;
+
+import java.io.BufferedReader;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.Base64;
+import java.util.Collections;
+import java.util.List;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.TimeUnit;
+
+import javax.sound.sampled.AudioFormat;
+import javax.sound.sampled.AudioSystem;
+import javax.sound.sampled.SourceDataLine;
+
+/**
+ * 桌面端听书播放器：MiMo TTS（mimo-v2.5-tts）流式朗读，全部使用预置音色，无第三方依赖。
+ * <p>
+ * 音色映射（与安卓端 v2.10.1 一致，不走 voicedesign、不带 user 指令）：
+ * <ul>
+ *   <li>旁白 → 白桦（男声）</li>
+ *   <li>幼儿女性 → 冰糖</li>
+ *   <li>女性角色 → 茉莉</li>
+ *   <li>其余 / 未知 → 苏打</li>
+ * </ul>
+ * 文本先按引号“…”拆成「旁白 / 对话」单元，超长单元再按句末切到 ≤100 字；
+ * 对话的说话人类别用上下文关键词（她/姑娘/小姐… → 茉莉，小女孩/稚嫩… → 冰糖）做启发式判断。
+ */
+final class TtsPlayer {
+    interface Listener {
+        void onState(int state);
+        /** 朗读到的全书字符偏移 */
+        void onProgress(int globalOffset);
+        /** 本章剩余文本读完 */
+        void onDone();
+        void onError(String msg);
+    }
+
+    static final int S_IDLE = 0, S_WORKING = 1, S_PLAYING = 2, S_PAUSED = 3;
+
+    private static final String ENDPOINT = "https://api.xiaomimimo.com/v1/chat/completions";
+    private static final String MODEL = "mimo-v2.5-tts";
+    private static final int SR = 24000;
+    private static final int MAX_SEG = 100;
+
+    static final String NARRATOR_VOICE = "白桦";
+    static final String CHILD_FEMALE_VOICE = "冰糖";
+    static final String FEMALE_VOICE = "茉莉";
+    static final String MALE_VOICE = "苏打";
+
+    /** 朗读单元：旁白 或 引号内对话 */
+    static final class Unit {
+        String text;
+        int start;          // 相对提交文本的起始偏移
+        boolean dialogue;
+        String voice;
+    }
+
+    private final Listener listener;
+
+    private volatile int session = 0;
+    private volatile boolean cancelled = true;
+    private volatile boolean paused = false;
+    private volatile int state = S_IDLE;
+    private volatile List<Unit> units = new ArrayList<>();
+
+    private final ArrayList<LinkedBlockingQueue<byte[]>> queues = new ArrayList<>();
+    private final ArrayList<boolean[]> doneFlags = new ArrayList<>();
+    private final List<Thread> fetchers = Collections.synchronizedList(new ArrayList<Thread>());
+    private final List<HttpURLConnection> conns = Collections.synchronizedList(new ArrayList<HttpURLConnection>());
+
+    private volatile String apiKey = "";
+    private volatile int baseOffset = 0;
+    private volatile SourceDataLine line;
+    private Thread playThread;
+
+    TtsPlayer(Listener l) {
+        this.listener = l;
+    }
+
+    int state() { return state; }
+    boolean isRunning() { return state != S_IDLE; }
+    boolean isPaused() { return state == S_PAUSED; }
+
+    // ---------------- 对外操作 ----------------
+
+    void start(final String text, final int base, final String key) {
+        stopInternal();
+        final int gen = ++session;
+        apiKey = key == null ? "" : key.trim();
+        baseOffset = base;
+        cancelled = false;
+        paused = false;
+        state = S_WORKING;
+        fireState(S_WORKING);
+
+        Thread t = new Thread(new Runnable() {
+            @Override public void run() {
+                try {
+                    List<Unit> list = splitUnits(text, 0, text.length());
+                    if (!alive(gen)) return;
+                    synchronized (TtsPlayer.this) {
+                        units = list;
+                        queues.clear();
+                        doneFlags.clear();
+                        for (int i = 0; i < list.size(); i++) {
+                            queues.add(new LinkedBlockingQueue<byte[]>());
+                            doneFlags.add(new boolean[]{false});
+                        }
+                    }
+                    if (list.isEmpty()) {
+                        fail(gen, new IllegalStateException("本章没有可朗读的文字"));
+                        return;
+                    }
+                    startPrefetch(gen);
+                    Thread pt = new Thread(new Runnable() {
+                        @Override public void run() { playLoop(gen); }
+                    }, "tts-play");
+                    playThread = pt;
+                    pt.start();
+                } catch (Throwable e) {
+                    fail(gen, e);
+                }
+            }
+        }, "tts-prepare");
+        t.start();
+    }
+
+    void pause() {
+        if (state != S_PLAYING && state != S_WORKING) return;
+        paused = true;
+        SourceDataLine l = line;
+        if (l != null) {
+            try { l.stop(); } catch (Throwable ignored) {}
+        }
+        state = S_PAUSED;
+        fireState(S_PAUSED);
+    }
+
+    void resume() {
+        if (state != S_PAUSED) return;
+        paused = false;
+        SourceDataLine l = line;
+        if (l != null) {
+            try { l.start(); } catch (Throwable ignored) {}
+        }
+        state = S_PLAYING;
+        fireState(S_PLAYING);
+    }
+
+    void stop() {
+        stopInternal();
+        fireState(S_IDLE);
+    }
+
+    private void stopInternal() {
+        session++;
+        cancelled = true;
+        paused = false;
+        closeConns();
+        killFetchers();
+        closeLine();
+        state = S_IDLE;
+    }
+
+    // ---------------- 线程/资源 ----------------
+
+    private boolean alive(int gen) { return gen == session && !cancelled; }
+
+    private void killFetchers() {
+        synchronized (fetchers) {
+            for (Thread t : fetchers) {
+                try { t.interrupt(); } catch (Throwable ignored) {}
+            }
+            fetchers.clear();
+        }
+    }
+
+    private void closeConns() {
+        synchronized (conns) {
+            for (HttpURLConnection c : conns) {
+                try { c.disconnect(); } catch (Throwable ignored) {}
+            }
+            conns.clear();
+        }
+    }
+
+    private void closeLine() {
+        SourceDataLine l = line;
+        line = null;
+        if (l != null) {
+            try { l.stop(); l.flush(); l.close(); } catch (Throwable ignored) {}
+        }
+    }
+
+    private void fireState(final int st) {
+        if (listener != null) listener.onState(st);
+    }
+
+    private void fireProgress(final int g) {
+        if (listener != null) listener.onProgress(g);
+    }
+
+    private void fireDone() {
+        if (listener != null) listener.onDone();
+    }
+
+    private void fail(int gen, Throwable e) {
+        if (!alive(gen)) return;
+        cancelled = true;
+        state = S_IDLE;
+        closeLine();
+        if (listener != null) {
+            String m = e == null ? "未知错误" : (e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage());
+            listener.onError(m);
+            listener.onState(S_IDLE);
+        }
+    }
+
+    // ---------------- 切分与音色 ----------------
+
+    /** 切分朗读单元：按引号拆旁白/对话（引号内 <3 字不拆），超长再按句末切，相邻旁白合并 */
+    static List<Unit> splitUnits(String text, int from, int to) {
+        List<Unit> out = new ArrayList<>();
+        if (text == null || text.isEmpty()) return out;
+        List<Unit> raw = new ArrayList<>();
+        splitByQuote(text, from, to, raw);
+        List<Unit> split = new ArrayList<>();
+        for (Unit u : raw) {
+            if (u.text.length() > MAX_SEG) {
+                for (int[] sp : splitSpans(u.text, MAX_SEG)) {
+                    Unit n = new Unit();
+                    n.text = u.text.substring(sp[0], sp[1]);
+                    n.start = u.start + sp[0];
+                    n.dialogue = u.dialogue;
+                    split.add(n);
+                }
+            } else {
+                split.add(u);
+            }
+        }
+        Unit acc = null;
+        for (Unit u : split) {
+            if (!u.dialogue) {
+                if (acc == null) {
+                    acc = new Unit();
+                    acc.start = u.start;
+                    acc.text = u.text;
+                    acc.dialogue = false;
+                } else if (u.start + u.text.length() - acc.start > MAX_SEG) {
+                    out.add(acc);
+                    acc = new Unit();
+                    acc.start = u.start;
+                    acc.text = u.text;
+                    acc.dialogue = false;
+                } else {
+                    acc.text = text.substring(acc.start, Math.min(u.start + u.text.length(), text.length()));
+                }
+            } else {
+                if (acc != null) { out.add(acc); acc = null; }
+                out.add(u);
+            }
+        }
+        if (acc != null) out.add(acc);
+
+        for (Unit u : out) {
+            if (!u.dialogue) {
+                u.voice = NARRATOR_VOICE;
+            } else {
+                u.voice = dialogueVoice(text, u);
+            }
+        }
+        return out;
+    }
+
+    /** 按引号拆：引号外→旁白，引号内→对话（去引号）；引号内 <3 字不拆 */
+    static void splitByQuote(String text, int from, int to, List<Unit> out) {
+        int i = from, narrStart = from;
+        while (i < to) {
+            if (text.charAt(i) == '\u201c') {
+                int close = text.indexOf('\u201d', i + 1);
+                if (close < 0 || close >= to) { i++; continue; }
+                int qa = i + 1, qb = close;
+                while (qb > qa && Character.isWhitespace(text.charAt(qa))) qa++;
+                while (qb > qa && Character.isWhitespace(text.charAt(qb - 1))) qb--;
+                if (qb - qa < 3) {
+                    i = close + 1;
+                    continue;
+                }
+                if (i > narrStart) addUnit(out, text, narrStart, i, false);
+                addUnit(out, text, qa, qb, true);
+                i = close + 1;
+                narrStart = i;
+            } else {
+                i++;
+            }
+        }
+        if (to > narrStart) addUnit(out, text, narrStart, to, false);
+    }
+
+    private static void addUnit(List<Unit> out, String text, int a, int b, boolean dialogue) {
+        while (a < b && Character.isWhitespace(text.charAt(a))) a++;
+        while (b > a && Character.isWhitespace(text.charAt(b - 1))) b--;
+        if (b <= a) return;
+        Unit u = new Unit();
+        u.text = text.substring(a, b);
+        u.start = a;
+        u.dialogue = dialogue;
+        out.add(u);
+    }
+
+    /** 按句末标点/长度切段，每段尽量在句末结束且不超过 maxLen */
+    static List<int[]> splitSpans(String text, int maxLen) {
+        List<int[]> out = new ArrayList<>();
+        if (text == null || text.isEmpty()) return out;
+        int n = text.length(), start = 0;
+        while (start < n) {
+            while (start < n && Character.isWhitespace(text.charAt(start))) start++;
+            if (start >= n) break;
+            int end = Math.min(n, start + maxLen);
+            if (end < n) {
+                int cut = -1;
+                for (int i = end - 1; i >= start + 12; i--) {
+                    char ch = text.charAt(i);
+                    if ("。！？!?…；;\"".indexOf(ch) >= 0) { cut = i + 1; break; }
+                }
+                if (cut > start) end = cut;
+            }
+            int e2 = end;
+            while (e2 > start && Character.isWhitespace(text.charAt(e2 - 1))) e2--;
+            if (e2 > start) out.add(new int[]{start, e2});
+            start = end;
+        }
+        return out;
+    }
+
+    /** 启发式判断对话说话人应使用的预置音色（旁白另算） */
+    static String dialogueVoice(String text, Unit u) {
+        String ctx = contextAround(text, u);
+        if (containsAny(ctx, "小女孩", "小姑娘", "女童", "丫头", "稚嫩", "奶音", "幼女", "宝宝")) {
+            return CHILD_FEMALE_VOICE;
+        }
+        if (containsAny(ctx, "她", "姑娘", "小姐", "夫人", "太太", "婆婆", "姨", "姐", "妹", "妈", "娘", "妻", "女")) {
+            return FEMALE_VOICE;
+        }
+        return MALE_VOICE;
+    }
+
+    /** 引号前最后一句 + 引号后第一句，去掉引号内容，用来判断说话人 */
+    static String contextAround(String text, Unit u) {
+        int end = Math.min(text.length(), u.start + u.text.length());
+        int a = Math.max(0, u.start - 80);
+        String before = text.substring(a, Math.max(a, u.start));
+        int cut = lastIndexOfAny(before, "。！？!?\n");
+        if (cut >= 0) before = before.substring(cut + 1);
+        int b = Math.min(text.length(), end + 40);
+        String after = text.substring(Math.min(end, b), b);
+        int c2 = indexOfAny(after, "。！？!?\n");
+        if (c2 >= 0) after = after.substring(0, c2 + 1);
+        return (before + after).replace('\u201c', ' ').replace('\u201d', ' ').trim();
+    }
+
+    private static boolean containsAny(String s, String... keys) {
+        if (s == null) return false;
+        for (String k : keys) if (s.contains(k)) return true;
+        return false;
+    }
+
+    private static int lastIndexOfAny(String s, String any) {
+        for (int i = s.length() - 1; i >= 0; i--) {
+            if (any.indexOf(s.charAt(i)) >= 0) return i;
+        }
+        return -1;
+    }
+
+    private static int indexOfAny(String s, String any) {
+        for (int i = 0; i < s.length(); i++) {
+            if (any.indexOf(s.charAt(i)) >= 0) return i;
+        }
+        return -1;
+    }
+
+    // ---------------- 取音频 ----------------
+
+    private void startPrefetch(final int gen) {
+        Thread pool = new Thread(new Runnable() {
+            @Override public void run() {
+                int next = 0;
+                while (alive(gen) && next < units.size()) {
+                    int active = 0;
+                    synchronized (fetchers) {
+                        for (int i = fetchers.size() - 1; i >= 0; i--) {
+                            Thread th = fetchers.get(i);
+                            if (!th.isAlive()) fetchers.remove(i);
+                            else active++;
+                        }
+                    }
+                    if (active >= 2) { sleepQuiet(30); continue; }
+                    startFetch(next++, gen);
+                }
+            }
+        }, "tts-prefetch");
+        pool.setDaemon(true);
+        pool.start();
+    }
+
+    private void startFetch(final int seg, final int gen) {
+        if (seg < 0 || seg >= units.size()) return;
+        final LinkedBlockingQueue<byte[]> q = queues.get(seg);
+        final boolean[] done = doneFlags.get(seg);
+        Thread t = new Thread(new Runnable() {
+            @Override public void run() {
+                try {
+                    if (!alive(gen)) return;
+                    try {
+                        fetchOnce(seg, gen, q);
+                    } catch (Throwable first) {
+                        if (!alive(gen)) return;
+                        q.clear();
+                        sleepQuiet(800);
+                        if (!alive(gen)) return;
+                        fetchOnce(seg, gen, q);
+                    }
+                } catch (Throwable e) {
+                    if (alive(gen)) fail(gen, e);
+                } finally {
+                    done[0] = true;
+                }
+            }
+        }, "tts-fetch-" + seg);
+        fetchers.add(t);
+        t.start();
+    }
+
+    private void fetchOnce(int seg, int gen, LinkedBlockingQueue<byte[]> q) throws Exception {
+        Unit u = units.get(seg);
+        fetchStream(u.text, u.voice, q, gen);
+    }
+
+    private void fetchStream(String text, String voice, LinkedBlockingQueue<byte[]> q, int gen) throws Exception {
+        String payload = "{\"model\":\"" + MODEL + "\",\"messages\":[{\"role\":\"assistant\",\"content\":"
+                + jsonStr(text) + "}],\"audio\":{\"format\":\"pcm16\",\"voice\":" + jsonStr(voice == null ? NARRATOR_VOICE : voice)
+                + "},\"stream\":true}";
+
+        HttpURLConnection conn = (HttpURLConnection) new URL(ENDPOINT).openConnection();
+        conns.add(conn);
+        try {
+            conn.setConnectTimeout(15000);
+            conn.setReadTimeout(120000);
+            conn.setRequestMethod("POST");
+            conn.setRequestProperty("Authorization", "Bearer " + apiKey);
+            conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
+            conn.setRequestProperty("Accept", "text/event-stream");
+            conn.setDoOutput(true);
+            byte[] data = payload.getBytes(StandardCharsets.UTF_8);
+            OutputStream os = conn.getOutputStream();
+            os.write(data);
+            os.flush();
+            os.close();
+
+            int code = conn.getResponseCode();
+            if (code != 200) {
+                InputStream es = conn.getErrorStream();
+                String msg = "";
+                if (es != null) {
+                    BufferedReader er = new BufferedReader(new InputStreamReader(es, StandardCharsets.UTF_8));
+                    StringBuilder sb = new StringBuilder();
+                    String ln;
+                    while ((ln = er.readLine()) != null) sb.append(ln);
+                    er.close();
+                    msg = sb.toString();
+                }
+                throw new IllegalStateException("HTTP " + code + (msg.isEmpty() ? "" : ": " + msg.substring(0, Math.min(200, msg.length()))));
+            }
+
+            BufferedReader br = new BufferedReader(new InputStreamReader(conn.getInputStream(), StandardCharsets.UTF_8));
+            boolean gotAudio = false;
+            try {
+                String ln;
+                while ((ln = br.readLine()) != null && alive(gen)) {
+                    if (ln.isEmpty()) continue;
+                    String s = ln.startsWith("data:") ? ln.substring(5).trim() : ln.trim();
+                    if (s.isEmpty() || "[DONE]".equals(s)) continue;
+                    int lb = s.indexOf('{');
+                    if (lb < 0) continue;
+                    try {
+                        java.util.Map<String, Object> o = Json.obj(Json.parse(s.substring(lb)));
+                        if (o == null) continue;
+                        if (o.containsKey("error")) throw new IllegalStateException(String.valueOf(o.get("error")));
+                        List<Object> ch = Json.arr(o.get("choices"));
+                        if (ch == null || ch.isEmpty()) continue;
+                        java.util.Map<String, Object> delta = Json.obj(Json.obj(ch.get(0)).get("delta"));
+                        if (delta == null) continue;
+                        java.util.Map<String, Object> ad = Json.obj(delta.get("audio"));
+                        if (ad == null) continue;
+                        String b64 = Json.str(ad, "data", "");
+                        if (b64.isEmpty()) continue;
+                        byte[] pcm = Base64.getDecoder().decode(b64);
+                        if (pcm.length > 0) { q.add(pcm); gotAudio = true; }
+                    } catch (RuntimeException ignored) {
+                        // 单条事件解析失败忽略（分片里可能有不完整 JSON）
+                    }
+                }
+            } catch (java.io.IOException io) {
+                // 读到一半连接被重置：已拿到音频就当作本段结束；没拿到则抛给外层重试
+                if (alive(gen) && !gotAudio) throw io;
+            }
+            try { br.close(); } catch (Throwable ignored) {}
+        } finally {
+            conns.remove(conn);
+            try { conn.disconnect(); } catch (Throwable ignored) {}
+        }
+    }
+
+    private static String jsonStr(String s) {
+        if (s == null) return "\"\"";
+        StringBuilder sb = new StringBuilder("\"");
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            switch (c) {
+                case '"': sb.append("\\\""); break;
+                case '\\': sb.append("\\\\"); break;
+                case '\n': sb.append("\\n"); break;
+                case '\r': sb.append("\\r"); break;
+                case '\t': sb.append("\\t"); break;
+                default:
+                    if (c < 0x20) sb.append(String.format("\\u%04x", (int) c));
+                    else sb.append(c);
+            }
+        }
+        return sb.append('"').toString();
+    }
+
+    // ---------------- 播放 ----------------
+
+    private void playLoop(final int gen) {
+        try {
+            AudioFormat fmt = new AudioFormat(SR, 16, 1, true, false);
+            SourceDataLine l;
+            try {
+                l = AudioSystem.getSourceDataLine(fmt);
+                l.open(fmt, SR * 2 / 2);
+                l.start();
+            } catch (Throwable e) {
+                throw new IllegalStateException("无法打开音频输出：" + e.getMessage());
+            }
+            line = l;
+
+            long totalFrames = 0;
+            int lastProgress = -1;
+            boolean spoken = false;
+
+            for (int seg = 0; seg < units.size() && alive(gen); seg++) {
+                LinkedBlockingQueue<byte[]> q = queues.get(seg);
+                boolean[] done = doneFlags.get(seg);
+                Unit u = units.get(seg);
+                long unitStartFrame = totalFrames;
+                long unitFrames = 0;
+                while (alive(gen)) {
+                    if (paused) { sleepQuiet(40); continue; }
+                    byte[] chunk = q.poll(60, TimeUnit.MILLISECONDS);
+                    lastProgress = reportProgress(l, u, unitStartFrame, unitFrames, lastProgress, gen);
+                    if (chunk == null) {
+                        if (done[0]) break;
+                        continue;
+                    }
+                    if (!spoken) {
+                        spoken = true;
+                        if (state == S_WORKING) {
+                            state = S_PLAYING;
+                            fireState(S_PLAYING);
+                        }
+                    }
+                    int off = 0;
+                    while (off < chunk.length && alive(gen)) {
+                        while (paused && alive(gen)) sleepQuiet(30);
+                        if (!alive(gen)) break;
+                        int n = Math.min(4096, chunk.length - off);
+                        l.write(chunk, off, n);
+                        off += n;
+                        unitFrames += n / 2;
+                    }
+                    lastProgress = reportProgress(l, u, unitStartFrame, unitFrames, lastProgress, gen);
+                }
+                totalFrames += unitFrames;
+                int endOff = baseOffset + u.start + u.text.length();
+                if (endOff > lastProgress) { fireProgress(endOff); lastProgress = endOff; }
+            }
+
+            if (alive(gen)) {
+                try { l.drain(); } catch (Throwable ignored) {}
+            }
+            closeLine();
+            if (alive(gen)) {
+                state = S_IDLE;
+                fireProgress(baseOffset + (units.isEmpty() ? 0 : lastUnitEnd()));
+                fireState(S_IDLE);
+                fireDone();
+            }
+        } catch (Throwable e) {
+            if (alive(gen)) fail(gen, e);
+            else closeLine();
+        }
+    }
+
+    private int lastUnitEnd() {
+        List<Unit> u = units;
+        if (u == null || u.isEmpty()) return 0;
+        Unit last = u.get(u.size() - 1);
+        return last.start + last.text.length();
+    }
+
+    /** 按 SourceDataLine 播放头在单元内的比例回报进度（读完才到末尾） */
+    private int reportProgress(SourceDataLine l, Unit u, long unitStartFrame, long framesWritten, int last, int gen) {
+        if (!alive(gen) || l == null || framesWritten <= 0) return last;
+        long head = l.getLongFramePosition();
+        if (head <= unitStartFrame) return last;
+        float frac = Math.min(1f, (head - unitStartFrame) / (float) framesWritten);
+        int g = baseOffset + u.start + (int) (frac * u.text.length());
+        if (g > last) { fireProgress(g); return g; }
+        return last;
+    }
+
+    private static void sleepQuiet(long ms) {
+        try { Thread.sleep(ms); } catch (InterruptedException ignored) {}
+    }
+}

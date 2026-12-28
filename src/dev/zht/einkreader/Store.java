@@ -164,7 +164,15 @@ final class Store {
     static boolean swipeBothNext() { return Json.b(SETTINGS, "swipeBothNext", false); }
     static void setSwipeBothNext(boolean v) { put("swipeBothNext", v); }
 
-    /** 书架排序：0 最近阅读 / 1 标题 / 2 大小 / 3 文件时间 */
+    /** 书库排序：0 最近阅读 / 1 标题 / 2 大小 / 3 文件时间 */
     static int shelfSort() { return Json.i(SETTINGS, "shelfSort", 0); }
     static void setShelfSort(int v) { put("shelfSort", v); }
+
+    /** 听书：MiMo TTS API Key（用户自行填写，不内置） */
+    static String ttsKey() { return Json.str(SETTINGS, "ttsKey", ""); }
+    static void setTtsKey(String v) { put("ttsKey", v == null ? "" : v.trim()); }
+
+    /** 听书：全章读完自动翻下一章续播 */
+    static boolean ttsAutoNext() { return Json.b(SETTINGS, "ttsAutoNext", true); }
+    static void setTtsAutoNext(boolean v) { put("ttsAutoNext", v); }
 }
