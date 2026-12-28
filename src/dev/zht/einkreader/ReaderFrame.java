@@ -816,9 +816,15 @@ final class ReaderFrame extends JFrame implements PageView.Listener, Overlay.Hos
 
     private void startTts(boolean fromAuto) {
         if (text == null || curLayout == null || chapters.isEmpty()) return;
-        String key = Store.ttsKey();
-        if (!fromAuto && (key == null || key.trim().isEmpty())) {
-            flashStatus("请先在设置里填写听书 API Key");
+        int prov = Store.ttsProvider();
+        boolean needMimo = prov == Store.TTS_MIMO || prov == Store.TTS_HYBRID;
+        boolean needDs = prov == Store.TTS_DEEPSEEK || prov == Store.TTS_HYBRID;
+        boolean missingMimo = needMimo && (Store.ttsKey() == null || Store.ttsKey().trim().isEmpty());
+        boolean missingDs = needDs && (Store.ttsKeyDeepSeek() == null || Store.ttsKeyDeepSeek().trim().isEmpty());
+        if (!fromAuto && (missingMimo || missingDs)) {
+            flashStatus(missingDs && missingMimo ? "请先在设置里填写听书 API Key（MiMo 和 DeepSeek）"
+                    : missingDs ? "请先在设置里填写 DeepSeek TTS API Key"
+                    : "请先在设置里填写听书 API Key");
             showSettings();
             return;
         }
@@ -832,9 +838,10 @@ final class ReaderFrame extends JFrame implements PageView.Listener, Overlay.Hos
         }
         ttsChapter = curChapter;
         ttsAutoNext = true;
-        tts.start(rest, pStart, key);
+        tts.start(rest, pStart, Store.ttsKey(), Store.ttsKeyDeepSeek());
         updateTtsUi(TtsPlayer.S_WORKING);
-        flashStatus("开始听书（旁白白桦 / 女声茉莉 / 女童冰糖 / 男声苏打）");
+        String pn = Store.ttsProviderNames()[Store.ttsProvider()];
+        flashStatus("开始听书（提供商：" + pn + "）");
     }
 
     /** 跟随朗读进度翻页（不保存进度，避免把阅读进度写成 TTS 位置之后其实没读到的页） */
