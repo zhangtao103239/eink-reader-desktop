@@ -44,7 +44,6 @@ final class TtsPlayer {
     static final int S_IDLE = 0, S_WORKING = 1, S_PLAYING = 2, S_PAUSED = 3;
 
     private static final String ENDPOINT = "https://api.xiaomimimo.com/v1/chat/completions";
-    private static final String ENDPOINT_DEEPSEEK = "https://api.deepseek.com/v1/tools/tts";
     private static final String MODEL = "mimo-v2.5-tts";
     private static final int SR = 24000;
     private static final int MAX_SEG = 100;
@@ -80,8 +79,6 @@ final class TtsPlayer {
     private final List<HttpURLConnection> conns = Collections.synchronizedList(new ArrayList<HttpURLConnection>());
 
     private volatile String apiKey = "";
-    private volatile String apiKeyDeepSeek = "";
-    private volatile int provider = Store.TTS_MIMO;
     private volatile int baseOffset = 0;
     private volatile SourceDataLine line;
     private Thread playThread;
@@ -97,15 +94,9 @@ final class TtsPlayer {
     // ---------------- 对外操作 ----------------
 
     void start(final String text, final int base, final String key) {
-        start(text, base, key, "");
-    }
-
-    void start(final String text, final int base, final String key, final String dsKey) {
         stopInternal();
         final int gen = ++session;
         apiKey = key == null ? "" : key.trim();
-        apiKeyDeepSeek = dsKey == null ? "" : dsKey.trim();
-        provider = Store.ttsProvider();
         baseOffset = base;
         cancelled = false;
         paused = false;
@@ -513,95 +504,7 @@ final class TtsPlayer {
 
     private void fetchOnce(int seg, int gen, LinkedBlockingQueue<byte[]> q) throws Exception {
         Unit u = units.get(seg);
-        int prov = provider;
-        String speak = speakText(u);
-        // 混用模式：旁白（含章节标题）走 DeepSeek 男声 tide；对话走 MiMo
-        boolean useDs = prov == Store.TTS_DEEPSEEK || (prov == Store.TTS_HYBRID && !u.dialogue);
-        if (useDs) {
-            String dsVoice;
-            if (!u.dialogue) {
-                dsVoice = "tide";
-            } else {
-                String label = u.label;
-                dsVoice = ("茉莉".equals(label) || "女性".equals(label) || "幼儿女性".equals(label)
-                        || "青年女性".equals(label) || "老年女性".equals(label))
-                        ? "stella" : "tide";
-            }
-            fetchDeepSeek(speak, dsVoice, q, gen);
-            return;
-        }
-        fetchStream(speak, u.voice, q, gen);
-    }
-
-    /** DeepSeek TTS 整段合成：POST /v1/tools/tts，返回 24kHz 16bit 单声道 PCM 原始流 */
-    private void fetchDeepSeek(String text, String voiceId, LinkedBlockingQueue<byte[]> q, int gen) throws Exception {
-        String payload = "{\"text\":" + jsonStr(text) + ",\"voice_id\":" + jsonStr(voiceId)
-                + ",\"format\":\"pcm\",\"filter_markdown\":true}";
-
-        HttpURLConnection conn = (HttpURLConnection) new URL(ENDPOINT_DEEPSEEK).openConnection();
-        conns.add(conn);
-        try {
-            conn.setConnectTimeout(15000);
-            conn.setReadTimeout(120000);
-            conn.setRequestMethod("POST");
-            conn.setRequestProperty("Authorization", "Bearer " + apiKeyDeepSeek);
-            conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
-            conn.setDoOutput(true);
-            byte[] data = payload.getBytes(StandardCharsets.UTF_8);
-            OutputStream os = conn.getOutputStream();
-            os.write(data);
-            os.flush();
-            os.close();
-
-            int code = conn.getResponseCode();
-            if (code != 200) {
-                InputStream es = conn.getErrorStream();
-                String msg = "";
-                if (es != null) {
-                    BufferedReader er = new BufferedReader(new InputStreamReader(es, StandardCharsets.UTF_8));
-                    StringBuilder sb = new StringBuilder();
-                    String ln;
-                    while ((ln = er.readLine()) != null) sb.append(ln);
-                    er.close();
-                    msg = sb.toString();
-                }
-                throw new IllegalStateException("DeepSeek HTTP " + code + (msg.isEmpty() ? "" : ": " + msg.substring(0, Math.min(200, msg.length()))));
-            }
-
-            InputStream in = conn.getInputStream();
-            byte[] buf = new byte[8192];
-            boolean gotAudio = false;
-            int carry = -1;   // 16bit 帧对齐：奇数字节残留到下一块
-            try {
-                int n;
-                while ((n = in.read(buf)) > 0 && alive(gen)) {
-                    int total = n + (carry >= 0 ? 1 : 0);
-                    byte[] chunk = new byte[total];
-                    int off = 0;
-                    if (carry >= 0) { chunk[off++] = (byte) carry; carry = -1; }
-                    System.arraycopy(buf, 0, chunk, off, n);
-                    if ((total & 1) != 0) {
-                        carry = chunk[total - 1] & 0xff;
-                        total--;
-                    }
-                    if (total > 0) {
-                        byte[] even = (total == chunk.length) ? chunk : java.util.Arrays.copyOf(chunk, total);
-                        q.add(even);
-                        gotAudio = true;
-                    }
-                }
-                if (carry >= 0) {
-                    byte[] last = new byte[]{0, 0};
-                    q.add(last);
-                }
-            } catch (java.io.IOException io) {
-                if (alive(gen) && !gotAudio) throw io;
-            }
-            try { in.close(); } catch (Throwable ignored) {}
-        } finally {
-            conns.remove(conn);
-            try { conn.disconnect(); } catch (Throwable ignored) {}
-        }
+        fetchStream(speakText(u), u.voice, q, gen);
     }
 
     private void fetchStream(String text, String voice, LinkedBlockingQueue<byte[]> q, int gen) throws Exception {

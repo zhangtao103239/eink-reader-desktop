@@ -239,19 +239,9 @@ final class SettingsPanel {
         body.add(frow);
 
         body.add(Box.createVerticalStrut(14));
-        body.add(strong("听书（TTS 提供商）", 15));
-        body.add(dim("MiMo：白桦(旁白)/冰糖/茉莉/苏打；DeepSeek：tide(男)/stella(女)；混用：旁白 DeepSeek tide，对话 MiMo", 13));
+        body.add(strong("听书（MiMo TTS）", 15));
+        body.add(dim("MiMo：白桦(旁白)/茉莉(女声)/苏打(男声)", 13));
         body.add(Box.createVerticalStrut(4));
-        final JLabel provLabel = dim("当前提供商：" + Store.ttsProviderNames()[Store.ttsProvider()], 14);
-        body.add(provLabel);
-        body.add(rowPanel(
-                Ui.btn("切换提供商", new Runnable() {
-                    @Override public void run() {
-                        Store.setTtsProvider((Store.ttsProvider() + 1) % 3);
-                        provLabel.setText("当前提供商：" + Store.ttsProviderNames()[Store.ttsProvider()]);
-                    }
-                })
-        ));
         final JLabel ttsKeyLabel = dim("MiMo API Key：" + (Store.ttsKey().isEmpty() ? "未填写" : maskKey(Store.ttsKey())), 14);
         body.add(ttsKeyLabel);
         body.add(rowPanel(
@@ -270,27 +260,6 @@ final class SettingsPanel {
                     @Override public void run() {
                         Store.setTtsKey("");
                         ttsKeyLabel.setText("MiMo API Key：未填写");
-                    }
-                })
-        ));
-        final JLabel dsKeyLabel = dim("DeepSeek API Key：" + (Store.ttsKeyDeepSeek().isEmpty() ? "未填写" : maskKey(Store.ttsKeyDeepSeek())), 14);
-        body.add(dsKeyLabel);
-        body.add(rowPanel(
-                Ui.btn("填写 DeepSeek Key…", new Runnable() {
-                    @Override public void run() {
-                        promptText(overlay, "DeepSeek TTS API Key", "DeepSeek API Key（仅保存在本机 settings.json）",
-                                Store.ttsKeyDeepSeek(), "保存", new java.util.function.Consumer<String>() {
-                                    @Override public void accept(String v) {
-                                        Store.setTtsKeyDeepSeek(v);
-                                        dsKeyLabel.setText("DeepSeek API Key：" + (Store.ttsKeyDeepSeek().isEmpty() ? "未填写" : maskKey(Store.ttsKeyDeepSeek())));
-                                    }
-                                });
-                    }
-                }),
-                Ui.btn("清空 DeepSeek Key", new Runnable() {
-                    @Override public void run() {
-                        Store.setTtsKeyDeepSeek("");
-                        dsKeyLabel.setText("DeepSeek API Key：未填写");
                     }
                 })
         ));

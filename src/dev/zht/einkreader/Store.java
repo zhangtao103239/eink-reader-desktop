@@ -172,19 +172,6 @@ final class Store {
     static String ttsKey() { return Json.str(SETTINGS, "ttsKey", ""); }
     static void setTtsKey(String v) { put("ttsKey", v == null ? "" : v.trim()); }
 
-    /** 听书：DeepSeek TTS API Key（用户自行填写） */
-    static String ttsKeyDeepSeek() { return Json.str(SETTINGS, "ttsKeyDeepSeek", ""); }
-    static void setTtsKeyDeepSeek(String v) { put("ttsKeyDeepSeek", v == null ? "" : v.trim()); }
-
-    /** 听书提供商：0 MiMo / 1 DeepSeek / 2 混用（旁白 DeepSeek tide，对话 MiMo） */
-    static final int TTS_MIMO = 0, TTS_DEEPSEEK = 1, TTS_HYBRID = 2;
-    static String[] ttsProviderNames() { return new String[]{"MiMo TTS", "DeepSeek TTS", "MiMo+DeepSeek 混用"}; }
-    static int ttsProvider() {
-        int p = Json.i(SETTINGS, "ttsProvider", TTS_MIMO);
-        return (p < 0 || p > 2) ? TTS_MIMO : p;
-    }
-    static void setTtsProvider(int v) { put("ttsProvider", Math.max(0, Math.min(2, v))); }
-
     /** 听书：全章读完自动翻下一章续播 */
     static boolean ttsAutoNext() { return Json.b(SETTINGS, "ttsAutoNext", true); }
     static void setTtsAutoNext(boolean v) { put("ttsAutoNext", v); }

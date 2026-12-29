@@ -61,11 +61,8 @@ cd ~/workspace/eink-reader-desktop
 - **字体**：默认自动选本机「文泉驿等宽微米黑」；`设置 → 选择字体…` 列出可用中文字体并逐条中文预览；`导入字体文件…` 支持 `.ttf/.otf/.ttc`（复制到 `~/.config/eink-reader/fonts/`）。
 - **主题**：默认浅色白底（`#ffffff` 底 / `#1f2328` 字 / `#0969da` 强调）；设置里可一键切「深色终端风」（`#1c2128` 底 / `#d0d7e2` 字 / `#4cc9d6` 强调 / `#7ee787` 成功），全局实时生效并保存到 `settings.json`。
 - **听书**（桌面端 v2.11.1）：
-  - **三家可选 TTS 提供商**（`设置 → 听书 → 切换提供商`）：
-    - `MiMo TTS`（默认）：`mimo-v2.5-tts` 预置音色，旁白白桦 / 幼儿女冰糖 / 女声茉莉 / 其余苏打；SSE 流式 PCM16 24kHz
-    - `DeepSeek TTS`：`POST https://api.deepseek.com/v1/tools/tts`（`format=pcm`，24kHz 16bit 单声道，整段返回）；音色只有 `tide`（男）/ `stella`（女），旁白/男声用 tide、女声用 stella
-    - `MiMo+DeepSeek 混用`：**旁白（含章节标题）走 DeepSeek `tide` 男声**，对话走 MiMo（冰糖/茉莉/苏打）——两家的 API Key 都要填
-  - API Key：MiMo Key 与 DeepSeek Key 分别填写，只存本机 `settings.json`，不内置任何 Key
+  - **MiMo TTS**：`mimo-v2.5-tts` 预置音色，旁白白桦 / 女声茉莉 / 男声苏打；SSE 流式 PCM16 24kHz
+  - API Key：MiMo Key 填写后只存本机 `settings.json`，不内置任何 Key
   - 依赖说明：jar 约 19.9MB（含模型 11.1MB + ONNX Runtime 类与 Linux 原生库）；构建需要 `libs/onnxruntime-1.20.0.jar`（已加入 .gitignore，从 Maven 中央仓库/阿里云镜像下载）
   - **音色映射**（与安卓端一致，全部预置音色，不用 voicedesign、不带 user 指令）：旁白→白桦；女性→茉莉（含幼儿女性，冰糖已忽略）；男性/未知/低置信→苏打；非角色（拟声、内心独白等）合回旁白
   - **内嵌 ONNX 说话人分类模型**：`VoiceClassifier`（MiniRBT-H256 多任务 int8，`src/resources/tts/model_int8.onnx` + `vocab.txt`）+ `BertTokenizer`，ONNX Runtime Java 1.20.0（`libs/onnxruntime-1.20.0.jar`，构建时解出类与 linux-aarch64 / linux-x64 原生库打进 jar）。新模型输出 `logits_qc(3) / logits_voice(3) / logits_gender(3) / logits_age(5)`：qc 判对话/非对话/不确定（阈值 0.50），音色头判 冰糖/茉莉/苏打（冰糖并入茉莉，阈值 0.70），音色低置信时用性别头 female(阈值 0.60) 兜底；320 条评测集最终音色准确率 88.4%（旧模型 72.5%）
