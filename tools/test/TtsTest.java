@@ -21,7 +21,7 @@ public class TtsTest {
         for (TtsPlayer.Unit u : us) {
             if (u.dialogue) dialogue++; else narrator++;
             if (TtsPlayer.CHILD_FEMALE_VOICE.equals(u.voice)) hasBing = true;
-            if (TtsPlayer.FEMALE_VOICE.equals(u.voice)) hasMo = true;
+            if (TtsPlayer.FEMALE_VOICE.equals(u.voice)) hasMo = true;   // 女声现统一为冰糖
             if (TtsPlayer.MALE_VOICE.equals(u.voice)) hasSoda = true;
             if (TtsPlayer.NARRATOR_VOICE.equals(u.voice)) hasBai = true;
             if (u.text.length() > 100) throw new RuntimeException("单元过长：" + u.text.length());
@@ -43,10 +43,10 @@ public class TtsTest {
         for (TtsPlayer.Unit u : longU) if (u.text.length() > 100) throw new RuntimeException("超长未切分");
         System.out.println("long paragraph split into " + longU.size() + " units");
 
-        // 三字以上女性对话 → 茉莉
+        // 三字以上女性对话 → 冰糖（女声统一用冰糖）
         List<TtsPlayer.Unit> f = TtsPlayer.splitUnits("“你怎么才来呀？”姑娘笑着问。", 0, "“你怎么才来呀？”姑娘笑着问。".length());
         System.out.println("female dialogue voice=" + f.get(0).voice + " text=" + f.get(0).text);
-        if (!TtsPlayer.FEMALE_VOICE.equals(f.get(0).voice)) throw new RuntimeException("女性对话应为茉莉");
+        if (!"冰糖".equals(f.get(0).voice)) throw new RuntimeException("女性对话应为冰糖");
 
         // 旁白朗读时去除双引号，对话保持原样
         TtsPlayer.Unit narrU = new TtsPlayer.Unit();

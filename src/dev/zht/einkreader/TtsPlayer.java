@@ -24,12 +24,11 @@ import javax.sound.sampled.SourceDataLine;
  * 音色映射（与安卓端 v2.10.1 一致，不走 voicedesign、不带 user 指令）：
  * <ul>
  *   <li>旁白 → 白桦（男声）</li>
- *   <li>幼儿女性 → 冰糖</li>
- *   <li>女性角色 → 茉莉</li>
+ *   <li>女性角色（含幼儿女性）→ 冰糖</li>
  *   <li>其余 / 未知 → 苏打</li>
  * </ul>
  * 文本先按引号“…”拆成「旁白 / 对话」单元，超长单元再按句末切到 ≤100 字；
- * 对话的说话人类别用上下文关键词（她/姑娘/小姐… → 茉莉，小女孩/稚嫩… → 冰糖）做启发式判断。
+ * 对话的说话人类别用上下文关键词（她/姑娘/小姐… → 冰糖）做启发式判断。
  */
 final class TtsPlayer {
     interface Listener {
@@ -50,7 +49,7 @@ final class TtsPlayer {
 
     static final String NARRATOR_VOICE = "白桦";
     static final String CHILD_FEMALE_VOICE = "冰糖";
-    static final String FEMALE_VOICE = "茉莉";
+    static final String FEMALE_VOICE = "冰糖";   // 女声统一用冰糖，茉莉已雪藏
     static final String MALE_VOICE = "苏打";
 
     /** 朗读单元：旁白 或 引号内对话 */
@@ -58,7 +57,7 @@ final class TtsPlayer {
         String text;
         int start;          // 相对提交文本的起始偏移
         boolean dialogue;
-        String label;       // 分类结果（茉莉/苏打）；null = 未识别
+        String label;       // 分类结果（冰糖/苏打）；null = 未识别
         boolean narratorRead; // 分类为"非角色"→ 不换音色，合回旁白
         String voice;
         boolean heading;    // 章节标题行：独立成一个朗读单元
@@ -230,7 +229,7 @@ final class TtsPlayer {
 
     /** 音色置信度低于此值时改用性别辅助头兜底 */
     private static final float CONF_FALLBACK = 0.70f;
-    /** 性别头判为 female 且置信度不低于此值时，兜底用茉莉 */
+    /** 性别头判为 female 且置信度不低于此值时，兜底用冰糖 */
     private static final float GENDER_FALLBACK = 0.60f;
     /** qc 头判定为 non_dialogue 且置信度不低于此值时，合回旁白 */
     private static final float QC_NON_DIALOGUE_THRESHOLD = 0.50f;
@@ -313,7 +312,7 @@ final class TtsPlayer {
             } else if (r.conf >= CONF_FALLBACK) {
                 u.label = r.label;
             } else if ("female".equals(r.gender) && r.genderConf >= GENDER_FALLBACK) {
-                u.label = "茉莉";               // 音色头低置信，用性别头兜底
+                u.label = "冰糖";               // 音色头低置信，用性别头兜底
             } else {
                 u.label = null;                 // 低置信 → 苏打
             }
@@ -346,10 +345,11 @@ final class TtsPlayer {
         return out;
     }
 
-    /** 类别 → 预置音色（新模型直接输出 茉莉/苏打，同时兼容旧标签） */
+    /** 类别 → 预置音色（新模型直接输出 冰糖/苏打，同时兼容旧标签；女声统一用冰糖） */
     static String voiceForLabel(String label) {
         if (label == null) return MALE_VOICE;
         switch (label) {
+            case "冰糖":
             case "茉莉":
             case "女性":
             case "幼儿女性":

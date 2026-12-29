@@ -240,7 +240,7 @@ final class SettingsPanel {
 
         body.add(Box.createVerticalStrut(14));
         body.add(strong("听书（MiMo TTS）", 15));
-        body.add(dim("MiMo：白桦(旁白)/茉莉(女声)/苏打(男声)", 13));
+        body.add(dim("MiMo：白桦(旁白)/冰糖(女声)/苏打(男声)", 13));
         body.add(Box.createVerticalStrut(4));
         final JLabel ttsKeyLabel = dim("MiMo API Key：" + (Store.ttsKey().isEmpty() ? "未填写" : maskKey(Store.ttsKey())), 14);
         body.add(ttsKeyLabel);
