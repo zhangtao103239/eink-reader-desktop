@@ -503,9 +503,18 @@ final class TtsPlayer {
         t.start();
     }
 
+    /** 旁白朗读时去掉双引号（TTS 对引号会插入奇怪间隔）；对话单元保留原样 */
+    static String speakText(Unit u) {
+        if (u == null) return "";
+        if (u.dialogue) return u.text;
+        String s = u.text.replace("\u201c", "").replace("\u201d", "");
+        return s.trim().isEmpty() ? u.text : s;
+    }
+
     private void fetchOnce(int seg, int gen, LinkedBlockingQueue<byte[]> q) throws Exception {
         Unit u = units.get(seg);
         int prov = provider;
+        String speak = speakText(u);
         // 混用模式：旁白（含章节标题）走 DeepSeek 男声 tide；对话走 MiMo
         boolean useDs = prov == Store.TTS_DEEPSEEK || (prov == Store.TTS_HYBRID && !u.dialogue);
         if (useDs) {
@@ -518,10 +527,10 @@ final class TtsPlayer {
                         || "青年女性".equals(label) || "老年女性".equals(label))
                         ? "stella" : "tide";
             }
-            fetchDeepSeek(u.text, dsVoice, q, gen);
+            fetchDeepSeek(speak, dsVoice, q, gen);
             return;
         }
-        fetchStream(u.text, u.voice, q, gen);
+        fetchStream(speak, u.voice, q, gen);
     }
 
     /** DeepSeek TTS 整段合成：POST /v1/tools/tts，返回 24kHz 16bit 单声道 PCM 原始流 */

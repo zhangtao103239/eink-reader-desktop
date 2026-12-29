@@ -48,6 +48,19 @@ public class TtsTest {
         System.out.println("female dialogue voice=" + f.get(0).voice + " text=" + f.get(0).text);
         if (!TtsPlayer.FEMALE_VOICE.equals(f.get(0).voice)) throw new RuntimeException("女性对话应为茉莉");
 
+        // 旁白朗读时去除双引号，对话保持原样
+        TtsPlayer.Unit narrU = new TtsPlayer.Unit();
+        narrU.dialogue = false;
+        narrU.text = "他说“好”，然后走了。";
+        if (!"他说好，然后走了。".equals(TtsPlayer.speakText(narrU)))
+            throw new RuntimeException("旁白应去除双引号：" + TtsPlayer.speakText(narrU));
+        TtsPlayer.Unit dialU = new TtsPlayer.Unit();
+        dialU.dialogue = true;
+        dialU.text = "好";
+        if (!"好".equals(TtsPlayer.speakText(dialU)))
+            throw new RuntimeException("对话文本不应改动");
+        System.out.println("speakText: narrator quote stripped OK");
+
                 // 章节标题独立成单元 + 段落间隔
         String chText = "第一章 开端\n“你今天怎么来了？”少女抬起头。\n“哼。”少年说。\n第二段旁白。\n第二章 后续\n正文开始。\n";
         List<TtsPlayer.Unit> us2 = TtsPlayer.splitUnits(chText, 0, chText.length());
