@@ -59,7 +59,7 @@ final class TtsPlayer {
         String text;
         int start;          // 相对提交文本的起始偏移
         boolean dialogue;
-        String label;       // 分类结果（幼儿女性/青年男性/…）；null = 未识别
+        String label;       // 分类结果（茉莉/苏打）；null = 未识别
         boolean narratorRead; // 分类为"非角色"→ 不换音色，合回旁白
         String voice;
         boolean heading;    // 章节标题行：独立成一个朗读单元
@@ -237,8 +237,12 @@ final class TtsPlayer {
 
     // ---------------- 切分与音色 ----------------
 
-    /** 置信度低于此值按「未识别」处理（苏打），避免低置信结果乱换音色 */
-    private static final float CONF_FALLBACK = 0.35f;
+    /** 音色置信度低于此值时改用性别辅助头兜底 */
+    private static final float CONF_FALLBACK = 0.70f;
+    /** 性别头判为 female 且置信度不低于此值时，兜底用茉莉 */
+    private static final float GENDER_FALLBACK = 0.60f;
+    /** qc 头判定为 non_dialogue 且置信度不低于此值时，合回旁白 */
+    private static final float QC_NON_DIALOGUE_THRESHOLD = 0.50f;
 
     /** 切分朗读单元：按行处理（章节标题行独立成单元，不和正文合并；每行内按引号拆旁白/对话，
      *  引号内 <3 字不拆，超长按句末切到 ≤100 字；相邻旁白/非角色合并）；分类用内嵌 ONNX 模型。 */
@@ -307,12 +311,18 @@ final class TtsPlayer {
         for (Unit u : split) {
             if (!u.dialogue) continue;
             VoiceClassifier.Result r = vc == null ? null : vc.classify(paragraphAround(text, u), u.text);
-            if (r == null || r.conf < CONF_FALLBACK) {
+            if (r == null) {
                 u.label = null;                 // 未识别 → 苏打
-            } else if ("non_dialogue".equals(r.quoteClass)) {
+            } else if ("non_dialogue".equals(r.quoteClass) && r.qcConf >= QC_NON_DIALOGUE_THRESHOLD) {
                 u.narratorRead = true;          // 非角色 → 合回旁白
-            } else {
+            } else if ("uncertain".equals(r.quoteClass)) {
+                u.label = null;                 // uncertain → 苏打
+            } else if (r.conf >= CONF_FALLBACK) {
                 u.label = r.label;
+            } else if ("female".equals(r.gender) && r.genderConf >= GENDER_FALLBACK) {
+                u.label = "茉莉";               // 音色头低置信，用性别头兜底
+            } else {
+                u.label = null;                 // 低置信 → 苏打
             }
         }
         List<Unit> out = new ArrayList<>();
@@ -343,11 +353,13 @@ final class TtsPlayer {
         return out;
     }
 
-    /** 类别 → 预置音色（与安卓端 v2.10.1 一致） */
+    /** 类别 → 预置音色（新模型直接输出 茉莉/苏打，同时兼容旧标签） */
     static String voiceForLabel(String label) {
         if (label == null) return MALE_VOICE;
         switch (label) {
-            case "幼儿女性": return CHILD_FEMALE_VOICE;
+            case "茉莉":
+            case "女性":
+            case "幼儿女性":
             case "青年女性":
             case "老年女性": return FEMALE_VOICE;
             default: return MALE_VOICE;
@@ -502,7 +514,8 @@ final class TtsPlayer {
                 dsVoice = "tide";
             } else {
                 String label = u.label;
-                dsVoice = ("幼儿女性".equals(label) || "青年女性".equals(label) || "老年女性".equals(label))
+                dsVoice = ("茉莉".equals(label) || "女性".equals(label) || "幼儿女性".equals(label)
+                        || "青年女性".equals(label) || "老年女性".equals(label))
                         ? "stella" : "tide";
             }
             fetchDeepSeek(u.text, dsVoice, q, gen);
