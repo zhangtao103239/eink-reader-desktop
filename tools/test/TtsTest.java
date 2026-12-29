@@ -61,6 +61,18 @@ public class TtsTest {
             throw new RuntimeException("对话文本不应改动");
         System.out.println("speakText: narrator quote stripped OK");
 
+        // 纯标点/省略号段落不朗读
+        String dots = "………………\n——！？……\n正文开始。\n";
+        List<TtsPlayer.Unit> dotU = TtsPlayer.splitUnits(dots, 0, dots.length());
+        if (dotU.size() != 1 || !"正文开始。".equals(dotU.get(0).text))
+            throw new RuntimeException("纯标点段应被跳过，实际 units=" + dotU.size());
+        String mixed = "他说：“………………”然后走了。";
+        List<TtsPlayer.Unit> mixU = TtsPlayer.splitUnits(mixed, 0, mixed.length());
+        for (TtsPlayer.Unit u : mixU) {
+            if (!TtsPlayer.hasSpeakable(u.text)) throw new RuntimeException("不应出现纯标点单元：" + u.text);
+        }
+        System.out.println("punctuation-only units skipped OK");
+
                 // 章节标题独立成单元 + 段落间隔
         String chText = "第一章 开端\n“你今天怎么来了？”少女抬起头。\n“哼。”少年说。\n第二段旁白。\n第二章 后续\n正文开始。\n";
         List<TtsPlayer.Unit> us2 = TtsPlayer.splitUnits(chText, 0, chText.length());
