@@ -27,8 +27,10 @@ import java.awt.event.WindowAdapter;
 import java.awt.event.WindowEvent;
 import java.io.File;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 
 /** 阅读窗口：自绘阅读页 + 目录/书签/搜索浮层 + 设置 + 快捷键 */
 final class ReaderFrame extends JFrame implements PageView.Listener, Overlay.Host {
@@ -60,6 +62,12 @@ final class ReaderFrame extends JFrame implements PageView.Listener, Overlay.Hos
     private Ui.Btn ttsToolbarBtn;
     private boolean ttsAutoNext = false;   // 本次听书是否自动续下一章
     private int ttsChapter = -1;           // 当前提交给 TTS 的章号（章末进度不会污染这个值）
+
+    // 页面模型标注（上角标）
+    private boolean annotVisible;
+    private final Map<Integer, List<ModelAnnotation>> annotCache = new HashMap<>();
+    private int annotLoadingChapter = -1;
+    private Ui.Btn annotToolbarBtn;
 
     private final TtsPlayer.Listener ttsListener = new TtsPlayer.Listener() {
         @Override public void onState(int state) {
@@ -111,6 +119,7 @@ final class ReaderFrame extends JFrame implements PageView.Listener, Overlay.Hos
         this.onExit = onExit;
         Store.init();
         ShelfStore.init();
+        annotVisible = Store.annotVisible();
         Book b = ShelfStore.find(path);
         this.bookTitle = b == null ? new File(path).getName() : b.title;
         setTitle(bookTitle + " — 墨水阅读");
@@ -125,6 +134,7 @@ final class ReaderFrame extends JFrame implements PageView.Listener, Overlay.Hos
             @Override public void windowClosing(WindowEvent e) { exitReader(); }
         });
         load();
+        updateAnnotUi();
     }
 
     private void buildUi() {
@@ -148,6 +158,8 @@ final class ReaderFrame extends JFrame implements PageView.Listener, Overlay.Hos
         toolbar.add(Ui.btn("设置", new Runnable() { @Override public void run() { showSettings(); } }));
         ttsToolbarBtn = Ui.btn("听书 L", new Runnable() { @Override public void run() { onTtsButton(); } });
         toolbar.add(ttsToolbarBtn);
+        annotToolbarBtn = Ui.btn("标注 A", new Runnable() { @Override public void run() { toggleAnnotations(); } });
+        toolbar.add(annotToolbarBtn);
         toolbar.add(Ui.btn("回书架", new Runnable() { @Override public void run() { exitReader(); } }));
         toolbar.setVisible(false);
         toolbar.setSize(100, 44);
@@ -204,6 +216,7 @@ final class ReaderFrame extends JFrame implements PageView.Listener, Overlay.Hos
         // 工具栏常用操作按键（间隔式，避免一大片排在一起）
         bindKey(im, am, KeyEvent.VK_M, "menu", new Runnable() { @Override public void run() { onMenu(); } });
         bindKey(im, am, KeyEvent.VK_L, "tts", new Runnable() { @Override public void run() { onTtsButton(); } });
+        bindKey(im, am, KeyEvent.VK_A, "annot", new Runnable() { @Override public void run() { toggleAnnotations(); } });
     }
 
     private boolean typing() {
@@ -291,6 +304,9 @@ final class ReaderFrame extends JFrame implements PageView.Listener, Overlay.Hos
         chapters = chs;
         if (text == null) text = "";
         if (chapters.isEmpty()) chapters.add(new ChapterSplitter.Chapter("正文", 0, text.length()));
+        annotCache.clear();
+        annotLoadingChapter = -1;
+        updateAnnotUi();
         loadingShown = false;
         loading.setVisible(false);
         Book b = ShelfStore.find(path);
@@ -333,12 +349,14 @@ final class ReaderFrame extends JFrame implements PageView.Listener, Overlay.Hos
         int ci = chapterIndexFor(offset);
         ChapterSplitter.Chapter ch = chapters.get(ci);
         String raw = text.substring(ch.start, ch.end);
-        Paginator.PageLayout pl = Paginator.build(raw, readerFont(), contentW, contentH, Store.indent(), Store.lineSpacing());
+        Paginator.PageLayout pl = Paginator.build(raw, readerFont(), contentW, contentH,
+                Store.indent(), Store.lineSpacing(), annotationExtraHeight());
         curChapter = ci;
         curLayout = pl;
         int local = Math.max(0, Math.min(offset - ch.start, ch.end - ch.start));
         curPage = Paginator.pageForOffset(pl, local);
         updatePage();
+        syncAnnotations();
         saveProgress();
     }
 
@@ -353,11 +371,13 @@ final class ReaderFrame extends JFrame implements PageView.Listener, Overlay.Hos
         int contentH = contentHeight(h);
         ChapterSplitter.Chapter ch = chapters.get(idx);
         String raw = text.substring(ch.start, ch.end);
-        Paginator.PageLayout pl = Paginator.build(raw, readerFont(), contentW, contentH, Store.indent(), Store.lineSpacing());
+        Paginator.PageLayout pl = Paginator.build(raw, readerFont(), contentW, contentH,
+                Store.indent(), Store.lineSpacing(), annotationExtraHeight());
         curChapter = idx;
         curLayout = pl;
         curPage = desiredPage < 0 ? pl.pageCount - 1 : Math.min(Math.max(0, desiredPage), pl.pageCount - 1);
         updatePage();
+        syncAnnotations();
         saveProgress();
     }
 
@@ -387,6 +407,7 @@ final class ReaderFrame extends JFrame implements PageView.Listener, Overlay.Hos
         int pct = text.isEmpty() ? 0 : (int) ((long) g * 100 / text.length());
         if (pct > 100) pct = 100;
         String right = (curPage + 1) + "/" + curLayout.pageCount + "  " + pct + "%";
+        if (annotVisible && annotLoadingChapter == curChapter) right = "标注中… " + right;
         pageView.setContent(curLayout, curPage, curChapter, chapters.get(curChapter).title, right);
         setTitle(bookTitle + " · " + chapters.get(curChapter).title + " — 墨水阅读");
     }
@@ -778,6 +799,85 @@ final class ReaderFrame extends JFrame implements PageView.Listener, Overlay.Hos
         });
     }
 
+    // ---------------- 页面模型标注 ----------------
+
+    /** 标注可见时为每行额外预留的高度（容纳上角标） */
+    private int annotationExtraHeight() {
+        if (!annotVisible) return 0;
+        return Math.max(8, Math.round(readerFont().getSize2D() * 0.55f));
+    }
+
+    private void toggleAnnotations() {
+        annotVisible = !annotVisible;
+        Store.setAnnotVisible(annotVisible);
+        updateAnnotUi();
+        if (text != null && curLayout != null) {
+            relayout(currentGlobalOffset());
+        }
+        flashStatus(annotVisible ? "已开启模型标注（A 切换）" : "已关闭模型标注");
+    }
+
+    private void updateAnnotUi() {
+        if (annotToolbarBtn == null) return;
+        String label = annotVisible ? "隐藏标注" : "标注 A";
+        if (!label.equals(annotToolbarBtn.getText())) {
+            annotToolbarBtn.setText(label);
+            annotToolbarBtn.revalidate();
+            if (toolbarVisible) layoutChildren();
+        }
+        annotToolbarBtn.setAccent(annotVisible);
+    }
+
+    /** 把当前章的模型标注同步到 PageView；未缓存时后台分析 */
+    private void syncAnnotations() {
+        if (pageView == null) return;
+        if (!annotVisible) {
+            pageView.setAnnotations(null, false);
+            return;
+        }
+        List<ModelAnnotation> cached = annotCache.get(curChapter);
+        if (cached != null) {
+            pageView.setAnnotations(cached, true);
+            if (annotLoadingChapter == curChapter) annotLoadingChapter = -1;
+        } else {
+            pageView.setAnnotations(null, true);
+            ensureAnnotations(curChapter);
+        }
+    }
+
+    private void ensureAnnotations(final int ci) {
+        if (!annotVisible || text == null || ci < 0 || ci >= chapters.size()) return;
+        if (annotCache.containsKey(ci) || annotLoadingChapter == ci) return;
+        annotLoadingChapter = ci;
+        final int start = chapters.get(ci).start, end = chapters.get(ci).end;
+        final String raw = text.substring(start, end);
+        updatePage();
+        new Thread(new Runnable() {
+            @Override public void run() {
+                final List<ModelAnnotation> list;
+                try {
+                    list = TtsPlayer.annotateChapter(raw);
+                } catch (Throwable e) {
+                    return;
+                }
+                SwingUtilities.invokeLater(new Runnable() {
+                    @Override public void run() {
+                        if (text == null || ci >= chapters.size()) return;
+                        ChapterSplitter.Chapter now = chapters.get(ci);
+                        if (now.start != start || now.end != end) return;
+                        annotCache.put(ci, list);
+                        if (annotLoadingChapter == ci) annotLoadingChapter = -1;
+                        if (curChapter == ci && annotVisible) {
+                            pageView.setAnnotations(list, true);
+                            pageView.repaint();
+                        }
+                        updatePage();
+                    }
+                });
+            }
+        }, "annot").start();
+    }
+
     // ---------------- 听书 ----------------
 
     private void ensureTts() {
@@ -864,6 +964,8 @@ final class ReaderFrame extends JFrame implements PageView.Listener, Overlay.Hos
         layoutChildren();
         overlay.show("阅读设置", "改动即时生效并保存 · Esc 关闭", SettingsPanel.buildSettings(new SettingsPanel.Callback() {
             @Override public void changed() {
+                annotVisible = Store.annotVisible();
+                updateAnnotUi();
                 if (text != null && curLayout != null) relayout(currentGlobalOffset());
                 else applyStyle();
             }

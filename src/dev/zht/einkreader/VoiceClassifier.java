@@ -28,6 +28,8 @@ final class VoiceClassifier {
         float qcConf;        // qc 头置信度
         String gender;       // male / female / unknown（辅助头，音色低置信时兜底）
         float genderConf;    // 性别头置信度
+        String age;          // child / youth / middle / old / unknown（辅助头，仅页面标注展示）
+        float ageConf;       // 年龄头置信度
     }
 
     private final BertTokenizer tok;
@@ -85,9 +87,11 @@ final class VoiceClassifier {
                 float[] logitsQc = readFloats(r.get(0));
                 float[] logitsVoice = readFloats(r.get(1));
                 float[] logitsGender = readFloats(r.get(2));
+                float[] logitsAge = r.size() > 3 ? readFloats(r.get(3)) : new float[]{0f};
                 int qi = argmax(logitsQc);
                 int vi = argmax(logitsVoice);
                 int gi = argmax(logitsGender);
+                int ai = argmax(logitsAge);
                 Result out = new Result();
                 out.label = vi == VOICE_SUODA ? "苏打" : "冰糖";   // 女声统一用冰糖，茉莉雪藏
                 out.conf = softmaxAt(logitsVoice, vi);
@@ -95,6 +99,8 @@ final class VoiceClassifier {
                 out.qcConf = softmaxAt(logitsQc, qi);
                 out.gender = gi == 0 ? "male" : (gi == 1 ? "female" : "unknown");
                 out.genderConf = softmaxAt(logitsGender, gi);
+                out.age = ai == 0 ? "child" : (ai == 1 ? "youth" : (ai == 2 ? "middle" : (ai == 3 ? "old" : "unknown")));
+                out.ageConf = softmaxAt(logitsAge, ai);
                 return out;
             } finally {
                 tIds.close();

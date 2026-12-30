@@ -62,6 +62,14 @@ final class TtsPlayer {
         String voice;
         boolean heading;    // 章节标题行：独立成一个朗读单元
         int gapAfterMs;     // 本单元播完后的静音间隔（标题 450 / 段落 320 / 章末 300）
+        // 模型原始结果与决策分支（供页面标注展示，不影响朗读）
+        String qcClass;     // dialogue / non_dialogue / uncertain
+        float qcConf;
+        String gender;      // male / female / unknown
+        float genderConf;
+        String age;         // child / youth / middle / old / unknown
+        float voiceConf;    // 音色头置信度
+        String decision;    // voice / narrator / uncertain / gender_fallback / lowconf / none
     }
 
     private final Listener listener;
@@ -237,6 +245,18 @@ final class TtsPlayer {
     /** 切分朗读单元：按行处理（章节标题行独立成单元，不和正文合并；每行内按引号拆旁白/对话，
      *  引号内 <3 字不拆，超长按句末切到 ≤100 字；相邻旁白/非角色合并）；分类用内嵌 ONNX 模型。 */
     static List<Unit> splitUnits(String text, int from, int to) {
+        return splitUnits(text, from, to, null);
+    }
+
+    /** 对整章做模型标注（与朗读同一套切分/分类逻辑），返回按出现顺序排列的标注列表 */
+    static List<ModelAnnotation> annotateChapter(String text) {
+        List<ModelAnnotation> annots = new ArrayList<>();
+        if (text == null || text.isEmpty()) return annots;
+        splitUnits(text, 0, text.length(), annots);
+        return annots;
+    }
+
+    private static List<Unit> splitUnits(String text, int from, int to, List<ModelAnnotation> annots) {
         List<Unit> out = new ArrayList<>();
         if (text == null || text.isEmpty()) return out;
         VoiceClassifier vc = VoiceClassifier.get();
@@ -251,7 +271,7 @@ final class TtsPlayer {
                         Unit h = makeUnit(text, pos, le, false);
                         if (h != null) { h.heading = true; out.add(h); }
                     } else {
-                        out.addAll(splitLine(text, pos, le, vc));
+                        out.addAll(splitLine(text, pos, le, vc, annots));
                     }
                 }
             }
@@ -281,7 +301,7 @@ final class TtsPlayer {
     }
 
     /** 单行内切分：引号拆旁白/对话 → 超长句末切 → ONNX 分类 → 行内合并相邻旁白 */
-    private static List<Unit> splitLine(String text, int from, int to, VoiceClassifier vc) {
+    private static List<Unit> splitLine(String text, int from, int to, VoiceClassifier vc, List<ModelAnnotation> annots) {
         List<Unit> raw = new ArrayList<>();
         splitByQuote(text, from, to, raw);
         List<Unit> split = new ArrayList<>();
@@ -305,17 +325,29 @@ final class TtsPlayer {
             VoiceClassifier.Result r = vc == null ? null : vc.classify(paragraphAround(text, u), u.text);
             if (r == null) {
                 u.label = null;                 // 未识别 → 苏打
-            } else if ("non_dialogue".equals(r.quoteClass) && r.qcConf >= QC_NON_DIALOGUE_THRESHOLD) {
-                u.narratorRead = true;          // 非角色 → 合回旁白
-            } else if ("uncertain".equals(r.quoteClass)) {
-                u.label = null;                 // uncertain → 苏打
-            } else if (r.conf >= CONF_FALLBACK) {
-                u.label = r.label;
-            } else if ("female".equals(r.gender) && r.genderConf >= GENDER_FALLBACK) {
-                u.label = "冰糖";               // 音色头低置信，用性别头兜底
+                u.decision = "none";
             } else {
-                u.label = null;                 // 低置信 → 苏打
+                u.qcClass = r.quoteClass; u.qcConf = r.qcConf;
+                u.gender = r.gender; u.genderConf = r.genderConf;
+                u.age = r.age; u.voiceConf = r.conf;
+                if ("non_dialogue".equals(r.quoteClass) && r.qcConf >= QC_NON_DIALOGUE_THRESHOLD) {
+                    u.narratorRead = true;          // 非角色 → 合回旁白
+                    u.decision = "narrator";
+                } else if ("uncertain".equals(r.quoteClass)) {
+                    u.label = null;                 // uncertain → 苏打
+                    u.decision = "uncertain";
+                } else if (r.conf >= CONF_FALLBACK) {
+                    u.label = r.label;
+                    u.decision = "voice";
+                } else if ("female".equals(r.gender) && r.genderConf >= GENDER_FALLBACK) {
+                    u.label = "冰糖";               // 音色头低置信，用性别头兜底
+                    u.decision = "gender_fallback";
+                } else {
+                    u.label = null;                 // 低置信 → 苏打
+                    u.decision = "lowconf";
+                }
             }
+            if (annots != null) annots.add(toAnnotation(text, u, r));
         }
         List<Unit> out = new ArrayList<>();
         Unit acc = null;
@@ -343,6 +375,54 @@ final class TtsPlayer {
         }
         if (acc != null) out.add(acc);
         return out;
+    }
+
+    /** 把对话单元的模型结果转成页面标注；anchor 优先落在闭引号之后 */
+    private static ModelAnnotation toAnnotation(String text, Unit u, VoiceClassifier.Result r) {
+        int end = u.start + u.text.length();
+        int anchor = end;
+        if (anchor < text.length() && text.charAt(anchor) == '\u201d') anchor++;
+        String decision = u.decision == null ? "none" : u.decision;
+        String tag;
+        int kind;
+        if (r == null || "none".equals(decision)) {
+            tag = "未识别";
+            kind = ModelAnnotation.KIND_UNCERTAIN;
+        } else if ("narrator".equals(decision)) {
+            tag = "旁白" + confStr(r.qcConf);
+            kind = ModelAnnotation.KIND_NARRATOR;
+        } else if ("uncertain".equals(decision)) {
+            tag = "不确定" + confStr(r.qcConf);
+            kind = ModelAnnotation.KIND_UNCERTAIN;
+        } else {
+            String label = u.label == null ? "苏打" : u.label;
+            String g = genderChar(r.gender);
+            String a = ageChar(r.age);
+            String c = confStr(r.conf);
+            if ("gender_fallback".equals(decision)) tag = label + c + "* " + g + "·" + a;
+            else if ("lowconf".equals(decision)) tag = label + c + "低 " + g + "·" + a;
+            else tag = label + c + " " + g + "·" + a;
+            kind = "冰糖".equals(label) ? ModelAnnotation.KIND_FEMALE : ModelAnnotation.KIND_MALE;
+        }
+        return new ModelAnnotation(u.start, end, anchor, tag, kind);
+    }
+
+    private static String confStr(float v) {
+        return String.format(java.util.Locale.ROOT, "%.2f", v);
+    }
+
+    private static String genderChar(String g) {
+        if ("male".equals(g)) return "男";
+        if ("female".equals(g)) return "女";
+        return "未";
+    }
+
+    private static String ageChar(String a) {
+        if ("child".equals(a)) return "幼";
+        if ("youth".equals(a)) return "青";
+        if ("middle".equals(a)) return "中";
+        if ("old".equals(a)) return "老";
+        return "未";
     }
 
     /** 类别 → 预置音色（新模型直接输出 冰糖/苏打，同时兼容旧标签；女声统一用冰糖） */

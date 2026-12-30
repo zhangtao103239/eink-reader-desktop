@@ -175,4 +175,8 @@ final class Store {
     /** 听书：全章读完自动翻下一章续播 */
     static boolean ttsAutoNext() { return Json.b(SETTINGS, "ttsAutoNext", true); }
     static void setTtsAutoNext(boolean v) { put("ttsAutoNext", v); }
+
+    /** 阅读页显示模型标注上角标（默认关，快捷键 A 切换） */
+    static boolean annotVisible() { return Json.b(SETTINGS, "annotVisible", false); }
+    static void setAnnotVisible(boolean v) { put("annotVisible", v); }
 }

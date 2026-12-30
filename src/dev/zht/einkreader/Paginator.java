@@ -20,11 +20,20 @@ final class Paginator {
         final TextLayout layout;
         final int rawStart;      // 章内原始字符偏移
         final boolean heading;
+        final int paraStart;     // 所在段落起始的章内原始偏移
+        final int dispStart;     // 该行在段落显示串（含缩进）中的起始索引
+        final int indentLen;     // 段首缩进字符数（0 或 2）
+        final int rawEnd;        // 该行覆盖的章内原始结束偏移（exclusive）
 
-        Line(TextLayout layout, int rawStart, boolean heading) {
+        Line(TextLayout layout, int rawStart, boolean heading,
+             int paraStart, int dispStart, int indentLen, int rawEnd) {
             this.layout = layout;
             this.rawStart = rawStart;
             this.heading = heading;
+            this.paraStart = paraStart;
+            this.dispStart = dispStart;
+            this.indentLen = indentLen;
+            this.rawEnd = rawEnd;
         }
     }
 
@@ -46,9 +55,15 @@ final class Paginator {
     /** 构建整章分页；width/height 为内容区像素尺寸 */
     static PageLayout build(String raw, Font font, int width, int height,
                             boolean indent, float lineSpacing) {
+        return build(raw, font, width, height, indent, lineSpacing, 0);
+    }
+
+    /** extraLineHeight：每行额外预留的高度（像素），用于页面标注上角标 */
+    static PageLayout build(String raw, Font font, int width, int height,
+                            boolean indent, float lineSpacing, int extraLineHeight) {
         PageLayout p = new PageLayout();
         float size = font.getSize2D();
-        p.lineHeight = Math.max(1, Math.round(size * lineSpacing));
+        p.lineHeight = Math.max(1, Math.round(size * lineSpacing)) + Math.max(0, extraLineHeight);
         int wrapW = Math.max(40, width);
         int n = raw.length();
         int pos = 0;
@@ -74,9 +89,12 @@ final class Paginator {
                 while (m.getPosition() < disp.length()) {
                     int lineStart = m.getPosition();
                     TextLayout tl = m.nextLayout(wrapW);
+                    int lineEnd = m.getPosition();
                     if (sample == null) sample = tl;
                     int rs = s + Math.max(0, lineStart - indentLen);
-                    p.lines.add(new Line(tl, rs, heading));
+                    int re = s + Math.max(0, Math.min(para.length(), lineEnd - indentLen));
+                    if (re < rs) re = rs;
+                    p.lines.add(new Line(tl, rs, heading, s, lineStart, indentLen, re));
                 }
             }
             if (nl < 0) break;
@@ -92,6 +110,36 @@ final class Paginator {
         p.pageLines = Math.max(1, height / p.lineHeight);
         p.pageCount = Math.max(1, (p.lines.size() + p.pageLines - 1) / p.pageLines);
         return p;
+    }
+
+    /** 章内原始偏移 -> 所在行号（找不到返回 -1） */
+    static int lineForOffset(PageLayout p, int rawOffset) {
+        if (p == null || p.lines.isEmpty()) return -1;
+        int lo = 0, hi = p.lines.size() - 1, ans = -1;
+        while (lo <= hi) {
+            int mid = (lo + hi) >>> 1;
+            if (p.lines.get(mid).rawStart <= rawOffset) {
+                ans = mid;
+                lo = mid + 1;
+            } else {
+                hi = mid - 1;
+            }
+        }
+        return ans;
+    }
+
+    /** 行内某个章内原始偏移对应的水平像素偏移（供上角标定位） */
+    static float xForOffset(Line ln, int rawOffset) {
+        if (ln == null) return 0f;
+        int idx = (rawOffset - ln.paraStart) + ln.indentLen - ln.dispStart;
+        int len = ln.layout.getCharacterCount();
+        if (idx < 0) idx = 0;
+        if (idx > len) idx = len;
+        try {
+            return (float) ln.layout.getCaretShapes(idx)[0].getBounds2D().getX();
+        } catch (Throwable ignored) {
+            return 0f;
+        }
     }
 
     /** 章内原始偏移 -> 所在页 */

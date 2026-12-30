@@ -246,6 +246,7 @@ final class SettingsPanel {
         body.add(toggle("深色主题（终端风）/ 浅色主题（白底）", Store::darkTheme, Store::setDarkTheme, cb, "深色", "浅色", true));
         body.add(toggle("左右点击都翻下一页", Store::tapBothNext, Store::setTapBothNext, cb, "开", "关"));
         body.add(toggle("左右滑动都翻下一页", Store::swipeBothNext, Store::setSwipeBothNext, cb, "开", "关"));
+        body.add(toggle("页面显示模型标注上角标（A）", Store::annotVisible, Store::setAnnotVisible, cb, "开", "关"));
 
         body.add(Box.createVerticalStrut(12));
         body.add(strong("字体", 15));

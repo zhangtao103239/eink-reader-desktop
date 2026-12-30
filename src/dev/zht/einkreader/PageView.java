@@ -16,6 +16,7 @@ import java.awt.event.MouseEvent;
 import java.awt.event.MouseWheelEvent;
 import java.awt.event.WindowAdapter;
 import java.awt.event.WindowEvent;
+import java.util.List;
 
 /** 阅读页绘制组件：整页自绘、行高×每页行数严格裁剪、页脚状态栏 */
 final class PageView extends JComponent {
@@ -38,6 +39,9 @@ final class PageView extends JComponent {
     private int marginL = 48, marginR = 48, marginTop = 44, marginBottom = 28;
     private int footerHeight = 34;
     private int lineHeight = 30;
+    // 模型标注（上角标）
+    private List<ModelAnnotation> annots;
+    private boolean annotVisible;
 
     // 交互
     private int downX, downY;
@@ -156,6 +160,15 @@ final class PageView extends JComponent {
 
     int footerHeight() { return footerHeight; }
 
+    /** 设置当前章的模型标注（可见性由 annotVisible 控制） */
+    void setAnnotations(List<ModelAnnotation> list, boolean visible) {
+        this.annots = list;
+        this.annotVisible = visible;
+        repaint();
+    }
+
+    boolean annotationsVisible() { return annotVisible; }
+
     private int lastW, lastH;
 
     @Override public void paint(Graphics g) {
@@ -204,6 +217,34 @@ final class PageView extends JComponent {
         }
         g2.setClip(null);
 
+        // 模型标注上角标：绘制在当前行字顶上方预留的行间空隙里（不遮挡正文）
+        if (annotVisible && annots != null && !annots.isEmpty()) {
+            int supSize = Math.max(9, Math.round(font.getSize2D() * 0.50f));
+            Font supFont = font.deriveFont(Font.PLAIN, (float) supSize);
+            g2.setFont(supFont);
+            FontMetrics sfm = g2.getFontMetrics();
+            int slots = lastLine - firstLine;
+            int[] lastX = new int[slots];
+            for (int i = 0; i < slots; i++) lastX[i] = -1;
+            g2.setClip(contentLeft, 0, contentW, contentBottom);
+            for (ModelAnnotation an : annots) {
+                int li = Paginator.lineForOffset(layout, an.anchor);
+                if (li < firstLine || li >= lastLine) continue;
+                Paginator.Line ln = layout.lines.get(li);
+                float x = contentLeft + Paginator.xForOffset(ln, an.anchor);
+                float y = baseline + (li - firstLine) * layout.lineHeight - layout.ascent - 1f;
+                int tw = sfm.stringWidth(an.tag);
+                int slot = li - firstLine;
+                int minX = lastX[slot] < 0 ? contentLeft : lastX[slot] + 4;
+                if (x < minX) x = minX;
+                if (x + tw > contentLeft + contentW) x = Math.max(contentLeft, contentLeft + contentW - tw);
+                lastX[slot] = (int) x + tw;
+                g2.setColor(annotColor(an.kind));
+                g2.drawString(an.tag, x, y);
+            }
+            g2.setClip(null);
+        }
+
         // 页脚
         int fy = h - marginBottom - Math.round(footerHeight * 0.28f);
         g2.setFont(Theme.ui(Math.max(12, Math.round(font.getSize() * 0.55f))));
@@ -217,6 +258,15 @@ final class PageView extends JComponent {
         g2.setColor(Theme.ACCENT);
         g2.drawString(footerRight, contentLeft + contentW - rightW, fy);
         g2.dispose();
+    }
+
+    private static Color annotColor(int kind) {
+        switch (kind) {
+            case ModelAnnotation.KIND_FEMALE: return Theme.ACCENT;
+            case ModelAnnotation.KIND_MALE: return Theme.GREEN;
+            case ModelAnnotation.KIND_NARRATOR: return Theme.FG_DIM;
+            default: return Theme.RED;
+        }
     }
 
     private void writeObject(java.io.ObjectOutputStream o) {
