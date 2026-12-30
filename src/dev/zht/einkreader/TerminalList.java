@@ -53,6 +53,7 @@ final class TerminalList<T> extends JComponent implements Scrollable {
     private int[] heights;
     private int selected = -1;
     private int scroll = 0;
+    private int pendingVisible = -1;
     private Listener<T> listener;
     private boolean showIndex = true;
     private boolean singleClick;
@@ -93,7 +94,7 @@ final class TerminalList<T> extends JComponent implements Scrollable {
             }
 
             @Override public void mouseWheelMoved(MouseWheelEvent e) {
-                scrollBy(e.getWheelRotation() * 3);
+                scrollByPixels((int) Math.round(e.getPreciseWheelRotation() * 56));
                 e.consume();
             }
         };
@@ -118,6 +119,7 @@ final class TerminalList<T> extends JComponent implements Scrollable {
         heights = null;
         setSelectedSilently(firstSelectable());
         scroll = 0;
+        pendingVisible = -1;
         clampScroll();
         revalidate();
         repaint();
@@ -184,8 +186,10 @@ final class TerminalList<T> extends JComponent implements Scrollable {
         select(idx, true);
     }
 
-    void scrollBy(int rowsDelta) {
-        scroll += rowsDelta;
+    /** 按像素滚动列表内容（滚轮/键盘） */
+    void scrollByPixels(int px) {
+        if (px == 0) return;
+        scroll += px;
         clampScroll();
         repaint();
     }
@@ -216,7 +220,12 @@ final class TerminalList<T> extends JComponent implements Scrollable {
         computeHeights();
         if (idx < 0 || heights.length == 0) return;
         int viewH = getHeight();
-        if (viewH <= 0) return;   // 尚未布局：等首次绘制再修正
+        if (viewH <= 0) {
+            // 尚未布局：记下来，等首次绘制有尺寸后再定位
+            pendingVisible = idx;
+            return;
+        }
+        pendingVisible = -1;
         int y = topOf(idx);
         int h = heights[idx];
         if (y < scroll) scroll = y;
@@ -305,7 +314,7 @@ final class TerminalList<T> extends JComponent implements Scrollable {
         g2.setColor(Theme.BG);
         g2.fillRect(0, 0, w, h);
         computeHeights();
-        if (selected >= 0 && selected < rows.size()) ensureVisible(selected);
+        if (pendingVisible >= 0) ensureVisible(pendingVisible);
         clampScroll();
 
         FontMetrics fm = g2.getFontMetrics(Theme.ui(15));

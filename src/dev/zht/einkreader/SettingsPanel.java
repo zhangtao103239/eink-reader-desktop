@@ -18,6 +18,7 @@ import java.awt.Graphics2D;
 import java.awt.RenderingHints;
 import java.awt.event.FocusAdapter;
 import java.awt.event.FocusEvent;
+import java.awt.event.KeyEvent;
 import java.io.File;
 import java.util.ArrayList;
 import java.util.List;
@@ -175,8 +176,38 @@ final class SettingsPanel {
         sp.setHorizontalScrollBarPolicy(JScrollPane.HORIZONTAL_SCROLLBAR_NEVER);
         // 宽度跟随视口：包一层 Scrollable 面板
         sp.setViewportView(new WidthTrackPanel(body));
+        sp.getVerticalScrollBar().setUnitIncrement(48);
+        sp.getVerticalScrollBar().setBlockIncrement(300);
         Ui.wheelSpeed(sp, 48);
+        bindScrollKeys(sp);
         return sp;
+    }
+
+    /** 方向键 / PgUp / PgDn / Home / End 滚动浮层内容 */
+    private static void bindScrollKeys(final JScrollPane sp) {
+        javax.swing.InputMap im = sp.getInputMap(JComponent.WHEN_IN_FOCUSED_WINDOW);
+        javax.swing.ActionMap am = sp.getActionMap();
+        bindScrollKey(sp, im, am, KeyEvent.VK_UP, "sk-up", -48);
+        bindScrollKey(sp, im, am, KeyEvent.VK_DOWN, "sk-down", 48);
+        bindScrollKey(sp, im, am, KeyEvent.VK_K, "sk-k", -48);
+        bindScrollKey(sp, im, am, KeyEvent.VK_J, "sk-j", 48);
+        bindScrollKey(sp, im, am, KeyEvent.VK_PAGE_UP, "sk-pgup", -300);
+        bindScrollKey(sp, im, am, KeyEvent.VK_PAGE_DOWN, "sk-pgdn", 300);
+        bindScrollKey(sp, im, am, KeyEvent.VK_HOME, "sk-home", Integer.MIN_VALUE);
+        bindScrollKey(sp, im, am, KeyEvent.VK_END, "sk-end", Integer.MAX_VALUE);
+    }
+
+    private static void bindScrollKey(final JScrollPane sp, javax.swing.InputMap im,
+                                      javax.swing.ActionMap am, int key, String name, final int delta) {
+        im.put(javax.swing.KeyStroke.getKeyStroke(key, 0), name);
+        am.put(name, new javax.swing.AbstractAction() {
+            @Override public void actionPerformed(java.awt.event.ActionEvent e) {
+                javax.swing.JScrollBar bar = sp.getVerticalScrollBar();
+                if (delta == Integer.MIN_VALUE) bar.setValue(bar.getMinimum());
+                else if (delta == Integer.MAX_VALUE) bar.setValue(bar.getMaximum());
+                else bar.setValue(bar.getValue() + delta);
+            }
+        });
     }
 
     /** 让内容宽度始终等于滚动视口宽度（避免横向滚动） */

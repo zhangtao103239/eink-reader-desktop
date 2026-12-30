@@ -194,6 +194,15 @@ final class MainFrame extends JFrame implements Overlay.Host {
         bind(im, am, KeyEvent.VK_SLASH, "filter", this::openFilter);
         bind(im, am, KeyEvent.VK_ESCAPE, "esc", this::onEscape);
         bind(im, am, KeyEvent.VK_Q, "quit", this::shutdown);
+        // 列表方向键滚动（焦点不在列表时也生效，如刚点过工具栏按钮）
+        bind(im, am, KeyEvent.VK_DOWN, "down", () -> list.move(1));
+        bind(im, am, KeyEvent.VK_UP, "up", () -> list.move(-1));
+        bind(im, am, KeyEvent.VK_J, "j", () -> list.move(1));
+        bind(im, am, KeyEvent.VK_K, "k", () -> list.move(-1));
+        bind(im, am, KeyEvent.VK_PAGE_DOWN, "pgdn", () -> list.pageMove(1));
+        bind(im, am, KeyEvent.VK_PAGE_UP, "pgup", () -> list.pageMove(-1));
+        bind(im, am, KeyEvent.VK_HOME, "home", () -> list.selectFirst());
+        bind(im, am, KeyEvent.VK_END, "end", () -> list.selectLast());
     }
 
     private interface Act { void run(); }
