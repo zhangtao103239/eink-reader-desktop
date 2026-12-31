@@ -65,6 +65,7 @@ final class TtsPlayer {
         boolean narratorRead; // 分类为"非角色"→ 不换音色，合回旁白
         String voice;
         boolean heading;    // 章节标题行：独立成一个朗读单元
+        String styleTag;    // 表演标签（如 "(愤怒 语速偏快)"），拼在 TTS 正文前
         int gapAfterMs;     // 本单元播完后的静音间隔（标题 450 / 段落 320 / 章末 300）
         // 模型原始结果与决策分支（供页面标注展示，不影响朗读）
         String qcClass;     // dialogue / non_dialogue / uncertain
@@ -117,7 +118,7 @@ final class TtsPlayer {
         Thread t = new Thread(new Runnable() {
             @Override public void run() {
                 try {
-                    List<Unit> list = splitUnits(text, 0, text.length(), null, new HashMap<String, String>());
+                    List<Unit> list = splitUnits(text, 0, text.length(), null, new HashMap<String, String>(), Store.ttsStyleTags());
                     if (!alive(gen)) return;
                     synchronized (TtsPlayer.this) {
                         units = list;
@@ -263,7 +264,7 @@ final class TtsPlayer {
     /** 切分朗读单元：按行处理（章节标题行独立成单元，不和正文合并；每行内按引号拆旁白/对话，
      *  引号内 <3 字不拆，超长按句末切到 ≤100 字；相邻旁白/非角色合并）；分类用内嵌 ONNX 模型。 */
     static List<Unit> splitUnits(String text, int from, int to) {
-        return splitUnits(text, from, to, null, null);
+        return splitUnits(text, from, to, null, null, false);
     }
 
     /** 对整章做模型标注（与朗读同一套切分/分类逻辑），返回按出现顺序排列的标注列表 */
@@ -275,11 +276,16 @@ final class TtsPlayer {
     }
 
     private static List<Unit> splitUnits(String text, int from, int to, List<ModelAnnotation> annots) {
-        return splitUnits(text, from, to, annots, null);
+        return splitUnits(text, from, to, annots, null, false);
     }
 
     private static List<Unit> splitUnits(String text, int from, int to, List<ModelAnnotation> annots,
                                          Map<String, String> voiceCache) {
+        return splitUnits(text, from, to, annots, voiceCache, false);
+    }
+
+    private static List<Unit> splitUnits(String text, int from, int to, List<ModelAnnotation> annots,
+                                         Map<String, String> voiceCache, boolean styleTags) {
         List<Unit> out = new ArrayList<>();
         if (text == null || text.isEmpty()) return out;
         VoiceClassifier vc = VoiceClassifier.get();
@@ -294,7 +300,7 @@ final class TtsPlayer {
                         Unit h = makeUnit(text, pos, le, false);
                         if (h != null) { h.heading = true; out.add(h); }
                     } else {
-                        out.addAll(splitLine(text, pos, le, vc, annots, voiceCache));
+                        out.addAll(splitLine(text, pos, le, vc, annots, voiceCache, styleTags));
                     }
                 }
             }
@@ -325,7 +331,8 @@ final class TtsPlayer {
 
     /** 单行内切分：引号拆旁白/对话 → 超长句末切 → ONNX 分类 → 行内合并相邻旁白 */
     private static List<Unit> splitLine(String text, int from, int to, VoiceClassifier vc,
-                                        List<ModelAnnotation> annots, Map<String, String> voiceCache) {
+                                        List<ModelAnnotation> annots, Map<String, String> voiceCache,
+                                        boolean styleTags) {
         List<Unit> raw = new ArrayList<>();
         splitByQuote(text, from, to, raw);
         List<Unit> split = new ArrayList<>();
@@ -347,7 +354,7 @@ final class TtsPlayer {
         for (int ui = 0; ui < split.size(); ui++) {
             Unit u = split.get(ui);
             StyleClassifier.Result sr = null;
-            if (annots != null) {
+            if (annots != null || styleTags) {
                 StyleClassifier sc = StyleClassifier.get();
                 if (sc != null) {
                     sr = sc.classify(u.dialogue,
@@ -356,6 +363,7 @@ final class TtsPlayer {
                             neighborContext(split, ui, 1));
                 }
             }
+            if (styleTags && sr != null) u.styleTag = renderStyleTag(sr);
             if (!u.dialogue) {
                 if (annots != null && sr != null) {
                     int end = u.start + u.text.length();
@@ -425,12 +433,15 @@ final class TtsPlayer {
                     acc.start = u.start;
                     acc.text = u.text;
                     acc.dialogue = false;
-                } else if (u.start + u.text.length() - acc.start > MAX_SEG) {
+                    acc.styleTag = u.styleTag;
+                } else if (u.start + u.text.length() - acc.start > MAX_SEG
+                        || (styleTags && !sameStyleTag(acc.styleTag, u.styleTag))) {
                     out.add(acc);
                     acc = new Unit();
                     acc.start = u.start;
                     acc.text = u.text;
                     acc.dialogue = false;
+                    acc.styleTag = u.styleTag;
                 } else {
                     acc.text = text.substring(acc.start, Math.min(u.start + u.text.length(), text.length()));
                 }
@@ -763,6 +774,34 @@ final class TtsPlayer {
         return false;
     }
 
+    private static boolean sameStyleTag(String a, String b) {
+        return a == null ? b == null : a.equals(b);
+    }
+
+    /** 表演模型结果 -> MiMo 行内标签（低阈值保留多样性） */
+    private static String renderStyleTag(StyleClassifier.Result sr) {
+        if (sr == null) return "";
+        java.util.List<String> tags = new ArrayList<>();
+        if (sr.emotionConf >= 0.25f && sr.emotion != null && !sr.emotion.isEmpty()) tags.add(sr.emotion);
+        if (sr.paceConf >= 0.40f) {
+            if ("慢".equals(sr.pace)) tags.add("语速缓慢");
+            else if ("快".equals(sr.pace)) tags.add("语速偏快");
+        }
+        if (sr.intensityConf >= 0.50f) {
+            if ("强".equals(sr.intensity)) tags.add("提高音量");
+            else if ("弱".equals(sr.intensity)) tags.add("轻声");
+        }
+        if (tags.isEmpty()) return "";
+        return "(" + String.join(" ", tags) + ")";
+    }
+
+    /** 朗读时把表演标签拼在正文前（旁白去双引号后再拼） */
+    static String speakTextWithStyle(Unit u) {
+        String t = speakText(u);
+        if (u == null || u.styleTag == null || u.styleTag.isEmpty()) return t;
+        return u.styleTag + t;
+    }
+
     /** 旁白朗读时去掉双引号（TTS 对引号会插入奇怪间隔）；对话单元保留原样 */
     static String speakText(Unit u) {
         if (u == null) return "";
@@ -773,7 +812,7 @@ final class TtsPlayer {
 
     private void fetchOnce(int seg, int gen, LinkedBlockingQueue<byte[]> q) throws Exception {
         Unit u = units.get(seg);
-        fetchStream(speakText(u), u.voice, q, gen);
+        fetchStream(speakTextWithStyle(u), u.voice, q, gen);
     }
 
     private void fetchStream(String text, String voice, LinkedBlockingQueue<byte[]> q, int gen) throws Exception {

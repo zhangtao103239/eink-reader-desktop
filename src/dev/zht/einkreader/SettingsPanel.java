@@ -296,6 +296,7 @@ final class SettingsPanel {
                 })
         ));
         body.add(toggle("读完整章自动翻下一章续播", Store::ttsAutoNext, Store::setTtsAutoNext, cb, "开", "关"));
+        body.add(toggle("听书时使用表演标签（情感/语速/强弱）", Store::ttsStyleTags, Store::setTtsStyleTags, cb, "开", "关"));
         body.add(toggle("听书时播放背景音乐（天空之城）", Store::bgmOn, v -> {
             Store.setBgmOn(v);
             BgmPlayer.onSettingChanged(v);
