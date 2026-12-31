@@ -265,6 +265,7 @@ final class PageView extends JComponent {
             case ModelAnnotation.KIND_FEMALE: return Theme.ACCENT;
             case ModelAnnotation.KIND_MALE: return Theme.GREEN;
             case ModelAnnotation.KIND_NARRATOR: return Theme.FG_DIM;
+            case ModelAnnotation.KIND_STYLE: return Theme.YELLOW;
             default: return Theme.RED;
         }
     }

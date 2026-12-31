@@ -344,8 +344,25 @@ final class TtsPlayer {
                 split.add(u);
             }
         }
-        for (Unit u : split) {
-            if (!u.dialogue) continue;
+        for (int ui = 0; ui < split.size(); ui++) {
+            Unit u = split.get(ui);
+            StyleClassifier.Result sr = null;
+            if (annots != null) {
+                StyleClassifier sc = StyleClassifier.get();
+                if (sc != null) {
+                    sr = sc.classify(u.dialogue,
+                            neighborContext(split, ui, -1),
+                            u.text,
+                            neighborContext(split, ui, 1));
+                }
+            }
+            if (!u.dialogue) {
+                if (annots != null && sr != null) {
+                    int end = u.start + u.text.length();
+                    annots.add(new ModelAnnotation(u.start, end, end, styleTag(sr), ModelAnnotation.KIND_STYLE));
+                }
+                continue;
+            }
             String para = paragraphAround(text, u);
             String cueCtx = cueContext(text, u);
             VoiceClassifier.Result r = vc == null ? null : vc.classify(para, u.text);
@@ -396,7 +413,7 @@ final class TtsPlayer {
                     && ("voice".equals(u.decision) || "gender_fallback".equals(u.decision))) {
                 voiceCache.put(speaker, u.label);
             }
-            if (annots != null) annots.add(toAnnotation(text, u, r));
+            if (annots != null) annots.add(toAnnotation(text, u, r, sr));
         }
         List<Unit> out = new ArrayList<>();
         Unit acc = null;
@@ -427,7 +444,8 @@ final class TtsPlayer {
     }
 
     /** 把对话单元的模型结果转成页面标注；anchor 优先落在闭引号之后 */
-    private static ModelAnnotation toAnnotation(String text, Unit u, VoiceClassifier.Result r) {
+    private static ModelAnnotation toAnnotation(String text, Unit u, VoiceClassifier.Result r,
+                                               StyleClassifier.Result sr) {
         int end = u.start + u.text.length();
         int anchor = end;
         if (anchor < text.length() && text.charAt(anchor) == '\u201d') anchor++;
@@ -453,7 +471,32 @@ final class TtsPlayer {
             else tag = label + c + " " + g + "·" + a;
             kind = "冰糖".equals(label) ? ModelAnnotation.KIND_FEMALE : ModelAnnotation.KIND_MALE;
         }
+        if (sr != null) tag = tag + " | " + styleTag(sr);
         return new ModelAnnotation(u.start, end, anchor, tag, kind);
+    }
+
+    /** 新表演模型结果：情感+置信度 / 强弱 / 快慢 */
+    private static String styleTag(StyleClassifier.Result sr) {
+        return sr.emotion + confStr(sr.emotionConf) + " " + sr.intensity + " " + sr.pace;
+    }
+
+    /** 取当前小段前后相邻小段作为表演模型上下文（最多各 2 段） */
+    private static String neighborContext(List<Unit> units, int idx, int dir) {
+        StringBuilder sb = new StringBuilder();
+        int count = 0;
+        for (int i = idx + dir; i >= 0 && i < units.size() && count < 2; i += dir) {
+            String t = units.get(i).text;
+            if (t == null || t.isEmpty()) continue;
+            if (dir < 0) {
+                if (sb.length() > 0) sb.insert(0, ' ');
+                sb.insert(0, t);
+            } else {
+                if (sb.length() > 0) sb.append(' ');
+                sb.append(t);
+            }
+            count++;
+        }
+        return sb.toString();
     }
 
     private static String confStr(float v) {

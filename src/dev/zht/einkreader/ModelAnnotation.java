@@ -7,6 +7,7 @@ final class ModelAnnotation {
     static final int KIND_MALE = 1;       // 苏打（男声/未知/低置信）
     static final int KIND_NARRATOR = 2;   // 非角色 → 合回旁白（白桦）
     static final int KIND_UNCERTAIN = 3;  // uncertain / 未识别
+    static final int KIND_STYLE = 4;      // 新表演模型：情感/强弱/快慢
 
     final int start;
     final int end;
