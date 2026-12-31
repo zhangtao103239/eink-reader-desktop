@@ -10,7 +10,11 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 
@@ -69,7 +73,7 @@ final class TtsPlayer {
         float genderConf;
         String age;         // child / youth / middle / old / unknown
         float voiceConf;    // 音色头置信度
-        String decision;    // voice / narrator / uncertain / gender_fallback / lowconf / none
+        String decision;    // voice / narrator / uncertain / gender_fallback / lowconf / none / cache / keyword_female / keyword_male
     }
 
     private final Listener listener;
@@ -113,7 +117,7 @@ final class TtsPlayer {
         Thread t = new Thread(new Runnable() {
             @Override public void run() {
                 try {
-                    List<Unit> list = splitUnits(text, 0, text.length());
+                    List<Unit> list = splitUnits(text, 0, text.length(), null, new HashMap<String, String>());
                     if (!alive(gen)) return;
                     synchronized (TtsPlayer.this) {
                         units = list;
@@ -242,10 +246,23 @@ final class TtsPlayer {
     /** qc 头判定为 non_dialogue 且置信度不低于此值时，合回旁白 */
     private static final float QC_NON_DIALOGUE_THRESHOLD = 0.50f;
 
+    /** 低置信时的上下文女性线索（仅兜底，不参与高置信判断） */
+    private static final Pattern FEMALE_CUE = Pattern.compile(
+            "(她|姑娘|少女|女子|妇人|小姐|夫人|师姐|师妹|侍女|女王|公主|婆婆|嬷嬷|大娘|大婶|老婆婆|老妇|老妪|丫头|女孩|女童|女修|仙子)");
+    /** 低置信时的上下文男性线索（仅兜底，不参与高置信判断） */
+    private static final Pattern MALE_CUE = Pattern.compile(
+            "(少年|男子|汉子|公子|师兄|师弟|长老|老者|老头|大叔|先生|王爷|将军|皇帝|陛下|青年|男童|男修)");
+    /** 从旁白里提取说话人：XX说道 / XX笑道 / XX问道 / XX冷冷道 ... */
+    private static final Pattern SPEAKER_PAT = Pattern.compile(
+            "([\\u4e00-\\u9fa5]{1,4})(?:[^，。！？\\n“”]{0,8})(?:说道|笑道|问道|喝道|叫道|答道|低声道|沉声道|冷冷道|冷声道|开口道|回答道|回答说|说|问|喊)");
+    private static final java.util.Set<String> SPEAKER_STOP = new java.util.HashSet<>(java.util.Arrays.asList(
+            "心", "暗", "想", "只", "又", "便", "他", "她", "它", "我", "你", "您", "众人", "大家", "有人",
+            "那人", "对方", "自己", "我们", "他们", "她们", "少年", "少女", "女子", "男子", "众人", "所有人"));
+
     /** 切分朗读单元：按行处理（章节标题行独立成单元，不和正文合并；每行内按引号拆旁白/对话，
      *  引号内 <3 字不拆，超长按句末切到 ≤100 字；相邻旁白/非角色合并）；分类用内嵌 ONNX 模型。 */
     static List<Unit> splitUnits(String text, int from, int to) {
-        return splitUnits(text, from, to, null);
+        return splitUnits(text, from, to, null, null);
     }
 
     /** 对整章做模型标注（与朗读同一套切分/分类逻辑），返回按出现顺序排列的标注列表 */
@@ -257,6 +274,11 @@ final class TtsPlayer {
     }
 
     private static List<Unit> splitUnits(String text, int from, int to, List<ModelAnnotation> annots) {
+        return splitUnits(text, from, to, annots, null);
+    }
+
+    private static List<Unit> splitUnits(String text, int from, int to, List<ModelAnnotation> annots,
+                                         Map<String, String> voiceCache) {
         List<Unit> out = new ArrayList<>();
         if (text == null || text.isEmpty()) return out;
         VoiceClassifier vc = VoiceClassifier.get();
@@ -271,7 +293,7 @@ final class TtsPlayer {
                         Unit h = makeUnit(text, pos, le, false);
                         if (h != null) { h.heading = true; out.add(h); }
                     } else {
-                        out.addAll(splitLine(text, pos, le, vc, annots));
+                        out.addAll(splitLine(text, pos, le, vc, annots, voiceCache));
                     }
                 }
             }
@@ -301,7 +323,8 @@ final class TtsPlayer {
     }
 
     /** 单行内切分：引号拆旁白/对话 → 超长句末切 → ONNX 分类 → 行内合并相邻旁白 */
-    private static List<Unit> splitLine(String text, int from, int to, VoiceClassifier vc, List<ModelAnnotation> annots) {
+    private static List<Unit> splitLine(String text, int from, int to, VoiceClassifier vc,
+                                        List<ModelAnnotation> annots, Map<String, String> voiceCache) {
         List<Unit> raw = new ArrayList<>();
         splitByQuote(text, from, to, raw);
         List<Unit> split = new ArrayList<>();
@@ -322,10 +345,21 @@ final class TtsPlayer {
         }
         for (Unit u : split) {
             if (!u.dialogue) continue;
-            VoiceClassifier.Result r = vc == null ? null : vc.classify(paragraphAround(text, u), u.text);
+            String para = paragraphAround(text, u);
+            String cueCtx = cueContext(text, u);
+            VoiceClassifier.Result r = vc == null ? null : vc.classify(para, u.text);
+            String speaker = speakerKey(para, u.text);
+            String cached = (speaker != null && voiceCache != null) ? voiceCache.get(speaker) : null;
             if (r == null) {
                 u.label = null;                 // 未识别 → 苏打
                 u.decision = "none";
+                if (cached != null) {
+                    u.label = cached; u.decision = "cache";
+                } else if (femaleCue(cueCtx, u.text)) {
+                    u.label = "冰糖"; u.decision = "keyword_female";
+                } else if (maleCue(cueCtx, u.text)) {
+                    u.decision = "keyword_male";
+                }
             } else {
                 u.qcClass = r.quoteClass; u.qcConf = r.qcConf;
                 u.gender = r.gender; u.genderConf = r.genderConf;
@@ -342,10 +376,24 @@ final class TtsPlayer {
                 } else if ("female".equals(r.gender) && r.genderConf >= GENDER_FALLBACK) {
                     u.label = "冰糖";               // 音色头低置信，用性别头兜底
                     u.decision = "gender_fallback";
+                } else if (cached != null) {
+                    u.label = cached;               // 同角色复用缓存音色，避免每句跳变
+                    u.decision = "cache";
+                } else if (femaleCue(cueCtx, u.text)) {
+                    u.label = "冰糖";               // 低置信时用上下文女性线索兜底
+                    u.decision = "keyword_female";
+                } else if (maleCue(cueCtx, u.text)) {
+                    u.label = null;                 // 低置信时用上下文男性线索兜底
+                    u.decision = "keyword_male";
                 } else {
                     u.label = null;                 // 低置信 → 苏打
                     u.decision = "lowconf";
                 }
+            }
+            // 只缓存高置信 / 性别兜底结果，低置信与关键词不污染缓存
+            if (speaker != null && voiceCache != null && u.label != null
+                    && ("voice".equals(u.decision) || "gender_fallback".equals(u.decision))) {
+                voiceCache.put(speaker, u.label);
             }
             if (annots != null) annots.add(toAnnotation(text, u, r));
         }
@@ -425,6 +473,65 @@ final class TtsPlayer {
         return "未";
     }
 
+    /** 从当前段落里尽量抽出说话人名字（引号前后 60 字内找 XX说道/XX笑道/XX问道...） */
+    private static String speakerKey(String para, String quote) {
+        if (para == null || para.isEmpty()) return null;
+        String key = "“" + quote + "”";
+        int qi = para.indexOf(key);
+        int qlen = key.length();
+        if (qi < 0) {
+            qi = para.indexOf(quote);
+            qlen = quote.length();
+        }
+        if (qi < 0) return null;
+        String pre = para.substring(Math.max(0, qi - 60), qi);
+        String post = para.substring(Math.min(para.length(), qi + qlen),
+                Math.min(para.length(), qi + qlen + 60));
+        String name = lastSpeaker(pre);
+        if (name == null) name = firstSpeaker(post);
+        return name;
+    }
+
+    private static String lastSpeaker(String s) {
+        if (s == null || s.isEmpty()) return null;
+        Matcher m = SPEAKER_PAT.matcher(s);
+        String last = null;
+        while (m.find()) {
+            String n = cleanSpeaker(m.group(1));
+            if (n != null) last = n;
+        }
+        return last;
+    }
+
+    private static String firstSpeaker(String s) {
+        if (s == null || s.isEmpty()) return null;
+        Matcher m = SPEAKER_PAT.matcher(s);
+        while (m.find()) {
+            String n = cleanSpeaker(m.group(1));
+            if (n != null) return n;
+        }
+        return null;
+    }
+
+    private static String cleanSpeaker(String raw) {
+        if (raw == null) return null;
+        String s = raw.trim();
+        if (s.length() < 2 || s.length() > 4) return null;
+        if (SPEAKER_STOP.contains(s)) return null;
+        if (s.contains("说") || s.contains("道") || s.contains("问") || s.contains("喊") || s.contains("笑")) return null;
+        return s;
+    }
+
+    private static boolean femaleCue(String para, String quote) {
+        String s = ((para == null ? "" : para) + " " + (quote == null ? "" : quote));
+        return FEMALE_CUE.matcher(s).find();
+    }
+
+    private static boolean maleCue(String para, String quote) {
+        String s = ((para == null ? "" : para) + " " + (quote == null ? "" : quote));
+        return MALE_CUE.matcher(s).find();
+    }
+
     /** 类别 → 预置音色（新模型直接输出 冰糖/苏打，同时兼容旧标签；女声统一用冰糖） */
     static String voiceForLabel(String label) {
         if (label == null) return MALE_VOICE;
@@ -446,6 +553,20 @@ final class TtsPlayer {
         while (a > 0 && text.charAt(a - 1) != '\n') a--;
         while (b < text.length() && text.charAt(b) != '\n') b++;
         return text.substring(a, b);
+    }
+
+    /** 低置信关键词兜底用的更宽上下文：当前段 + 上一段（引号单独成段时也能看到上一段的描述） */
+    private static String cueContext(String text, Unit u) {
+        int a = Math.max(0, Math.min(u.start, text.length()));
+        int b = Math.min(text.length(), u.start + u.text.length());
+        while (a > 0 && text.charAt(a - 1) != '\n') a--;
+        while (b < text.length() && text.charAt(b) != '\n') b++;
+        int prevA = a;
+        if (prevA > 0) {
+            prevA--; // 跳过换行
+            while (prevA > 0 && text.charAt(prevA - 1) != '\n') prevA--;
+        }
+        return text.substring(prevA, b);
     }
 
     /** 按引号拆：引号外→旁白，引号内→对话（去引号）；引号内 <3 字不拆 */
