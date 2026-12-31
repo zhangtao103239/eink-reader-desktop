@@ -365,7 +365,7 @@ final class TtsPlayer {
             }
             String para = paragraphAround(text, u);
             String cueCtx = cueContext(text, u);
-            VoiceClassifier.Result r = vc == null ? null : vc.classify(para, u.text);
+            VoiceClassifier.Result r = vc == null ? null : vc.classify(voiceContext(text, u), u.text);
             String speaker = speakerKey(para, u.text);
             String cached = (speaker != null && voiceCache != null) ? voiceCache.get(speaker) : null;
             if (r == null) {
@@ -596,6 +596,16 @@ final class TtsPlayer {
         int b = Math.min(text.length(), u.start + u.text.length());
         while (a > 0 && text.charAt(a - 1) != '\n') a--;
         while (b < text.length() && text.charAt(b) != '\n') b++;
+        return text.substring(a, b);
+    }
+
+    /** 音色模型用的宽上下文：围绕当前引文取约 460 字，并对齐到行边界（与宽上下文训练一致） */
+    private static String voiceContext(String text, Unit u) {
+        int len = text.length();
+        int a = Math.max(0, Math.min(u.start, len) - 230);
+        int b = Math.min(len, u.start + u.text.length() + 230);
+        while (a > 0 && text.charAt(a - 1) != '\n') a--;
+        while (b < len && text.charAt(b) != '\n') b++;
         return text.substring(a, b);
     }
 

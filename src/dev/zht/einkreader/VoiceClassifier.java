@@ -18,7 +18,7 @@ import java.util.Map;
  * 音色头 3 类为 冰糖 / 茉莉 / 苏打；业务统一用「冰糖」读女声（含幼儿女性），「茉莉」已雪藏。
  */
 final class VoiceClassifier {
-    private static final int MAX_LEN = 256;
+    private static final int MAX_LEN = 512;
     private static final int VOICE_SUODA = 2;   // logits_voice: 0=冰糖 1=茉莉 2=苏打
 
     static final class Result {
