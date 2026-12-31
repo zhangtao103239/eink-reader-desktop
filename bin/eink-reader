@@ -9,5 +9,11 @@ if [ ! -f "$JAR" ]; then
   echo "找不到 $JAR，请先执行 $DIR/bin/build.sh 构建" >&2
   exit 1
 fi
-exec "$JAVA_BIN" -Xmx256m -Dawt.useSystemAAFontSettings=on -Dswing.aatext=true \
+# 外置 Qwen3-0.6B 表演模型约 574MB，存在时提高堆上限；否则保持 256m
+HEAP="-Xmx256m"
+QWEN_MODEL="${HOME}/.config/eink-reader/models/qwen_style_int8.onnx"
+if [ -f "$QWEN_MODEL" ]; then
+  HEAP="-Xmx1400m"
+fi
+exec "$JAVA_BIN" $HEAP -Dawt.useSystemAAFontSettings=on -Dswing.aatext=true \
   -Dfile.encoding=UTF-8 -jar "$JAR" "$@"

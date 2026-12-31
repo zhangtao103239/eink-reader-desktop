@@ -30,12 +30,18 @@ final class StyleClassifier {
         float paceConf;
     }
 
+    private final QwenStyleClassifier qwen;
     private final BertTokenizer tok;
     private final OrtEnvironment env;
     private final OrtSession session;
     private static StyleClassifier inst;
 
     private StyleClassifier() throws Exception {
+        qwen = QwenStyleClassifier.tryLoad();
+        if (qwen != null) {
+            tok = null; env = null; session = null;
+            return;
+        }
         try (InputStream vin = StyleClassifier.class.getResourceAsStream("/tts/vocab.txt")) {
             if (vin == null) throw new Exception("缺少 /tts/vocab.txt");
             tok = new BertTokenizer(vin);
@@ -47,6 +53,8 @@ final class StyleClassifier {
             session = env.createSession(buf, new OrtSession.SessionOptions());
         }
     }
+
+    boolean usingQwen() { return qwen != null; }
 
     static synchronized StyleClassifier get() {
         if (inst == null) {
@@ -69,6 +77,7 @@ final class StyleClassifier {
     }
 
     Result classify(boolean dialogue, String before, String current, String after) {
+        if (qwen != null) return qwen.classify(dialogue, before, current, after);
         if (session == null || tok == null) return null;
         StringBuilder sb = new StringBuilder();
         sb.append("[类型] ").append(dialogue ? "对话" : "旁白");
