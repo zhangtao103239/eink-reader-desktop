@@ -296,6 +296,10 @@ final class SettingsPanel {
                 })
         ));
         body.add(toggle("读完整章自动翻下一章续播", Store::ttsAutoNext, Store::setTtsAutoNext, cb, "开", "关"));
+        body.add(toggle("听书时播放背景音乐（天空之城）", Store::bgmOn, v -> {
+            Store.setBgmOn(v);
+            BgmPlayer.onSettingChanged(v);
+        }, cb, "开", "关"));
 
         body.add(Box.createVerticalStrut(14));
         body.add(strong("同步（与安卓端同协议）", 15));

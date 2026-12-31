@@ -176,6 +176,10 @@ final class Store {
     static boolean ttsAutoNext() { return Json.b(SETTINGS, "ttsAutoNext", true); }
     static void setTtsAutoNext(boolean v) { put("ttsAutoNext", v); }
 
+    /** 听书时播放背景音乐（天空之城），默认开 */
+    static boolean bgmOn() { return Json.b(SETTINGS, "bgmOn", true); }
+    static void setBgmOn(boolean v) { put("bgmOn", v); }
+
     /** 阅读页显示模型标注上角标（默认关，快捷键 A 切换） */
     static boolean annotVisible() { return Json.b(SETTINGS, "annotVisible", false); }
     static void setAnnotVisible(boolean v) { put("annotVisible", v); }

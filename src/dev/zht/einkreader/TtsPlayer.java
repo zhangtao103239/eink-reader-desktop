@@ -214,6 +214,7 @@ final class TtsPlayer {
     }
 
     private void fireState(final int st) {
+        try { BgmPlayer.onTtsState(st); } catch (Throwable ignored) {}
         if (listener != null) listener.onState(st);
     }
 
