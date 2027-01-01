@@ -64,7 +64,7 @@ cd ~/workspace/eink-reader-desktop
 - **页面模型标注**（`A` / 工具栏「标注 A」切换，默认关）：
   - 在每个对话引文闭引号后的行间空隙绘制小号上角标，边阅读边查看模型输出，不遮挡正文
   - 音色模型角标格式：`冰糖0.86 女·青`（音色头置信度 + 性别头·年龄头）、`旁白0.93`（non_dialogue 合回旁白）、`不确定0.55`、`冰糖0.68* 女·青`（音色低置信、性别头兜底）、`苏打0.42低 男·青`（低置信回退苏打）、`未识别`
-  - 新增表演模型角标：对话引文角标后追加 ` | 情感置信度 强弱 快慢`（如 `紧张0.71 强 快`）；旁白单元单独显示表演模型结果（如 `平静0.76 弱 中`）
+  - 新增表演模型角标：对话引文角标后追加 ` | 情感置信度 强弱 快慢`（如 `紧张0.71 强 快`）；旁白单元单独显示表演模型结果（如 `平静0.76 弱 中`）；表演模型（宽上下文 wide7：前文/后文各约 255 字，与训练数据对齐）表演标签在页面上同步显示
   - 颜色：冰糖蓝 / 苏打绿 / 旁白灰 / 不确定或未识别红 / 表演标签黄
   - 开启时每行额外预留上角标高度（自动重新分页）；整章在后台线程分析并缓存，页脚显示「标注中…」
 - **听书**（桌面端 v2.11.1）：
@@ -73,7 +73,7 @@ cd ~/workspace/eink-reader-desktop
   - 依赖说明：jar 约 19.9MB（含模型 11.1MB + ONNX Runtime 类与 Linux 原生库）；构建需要 `libs/onnxruntime-1.20.0.jar`（已加入 .gitignore，从 Maven 中央仓库/阿里云镜像下载）
   - **音色映射**（与安卓端一致，全部预置音色，不用 voicedesign、不带 user 指令）：旁白→白桦；女性→冰糖（含幼儿女性，茉莉已雪藏）；男性/未知/低置信→苏打；非角色（拟声、内心独白等）合回旁白
   - **听书表演标签（分支 `feat/qwen-style-tts`）**：`设置 → 听书` 可开关「听书时使用表演标签」，默认开；开启后把情感/语速/强弱标签拼在 TTS 正文前（如 `(愤怒 语速偏快 提高音量)你给我出去！`），优先用外置 Qwen，缺失时回退 MiniRBT；Qwen 下整章准备较慢，适合试听/离线场景
-  - **可选外置 Qwen3-0.6B 表演模型**：把导出的 `qwen_style_int8.onnx`（约 574MB）放到 `~/.config/eink-reader/models/`，`StyleClassifier` 会自动优先使用它（带 `vocab.json`/`merges.txt` 分词器）；没有该文件时回退内置 MiniRBT。Qwen 在 CPU 上单条约 2–3 秒，适合离线/预生成标注，启动脚本检测到模型时自动把堆上限提高到 1400m
+  - **可选外置 Qwen3-0.6B 表演模型**：把导出的 `qwen_style_int8.onnx`（约 600MB）放到 `~/.config/eink-reader/models/`，`StyleClassifier` 会自动优先使用它（带 `vocab.json`/`merges.txt` 分词器）；没有该文件时回退内置 MiniRBT。Qwen 在 CPU 上单条约 1.2 秒（本地实测），适合离线/预生成标注，启动脚本检测到模型时自动把堆上限提高到 1400m
   - **内嵌 ONNX 说话人分类模型**：`VoiceClassifier`（MiniRBT-H256 多任务 int8，`src/resources/tts/model_int8.onnx` + `vocab.txt`）+ `BertTokenizer`，ONNX Runtime Java 1.20.0（`libs/onnxruntime-1.20.0.jar`，构建时解出类与 linux-aarch64 / linux-x64 原生库打进 jar）。新模型输出 `logits_qc(3) / logits_voice(3) / logits_gender(3) / logits_age(5)`：qc 判对话/非对话/不确定（阈值 0.50），音色头判 冰糖/茉莉/苏打（女声统一用冰糖，茉莉已雪藏，阈值 0.70），音色低置信时用性别头 female(阈值 0.60) 兜底；320 条评测集最终音色准确率 88.4%（旧模型 72.5%）。**宽上下文重训版**（`MAX_LEN=512`、推理取当前引文前后约 230 字上下文）固定评测集 int8 voice_acc 89.4%、qc_acc 96.3%
   - **按行切分（v2.11.1）**：**章节标题行独立成一个 TTS 单元**（不与正文旁白合并）；同一行内按引号「“…”」拆朗读单元（引号内 <3 字不拆，合回旁白），超长按句末切到 ≤100 字；2 并发预取池，单段失败自动重试 1 次
   - **段落/标题间隔（v2.11.1）**：单元间插入静音：标题后 450ms、换段落后 320ms、章末 300ms
@@ -104,7 +104,7 @@ Theme.java         主题配色（浅色白底 / 深色终端风，全局实时�
 TtsPlayer.java     听书：MiMo TTS 流式播放、引号拆分、预置音色映射、自动翻页回调
 BgmPlayer.java     听书背景音乐：循环播放内置 WAV、低音量铺底、暂停续播
 VoiceClassifier.java 内嵌 ONNX 说话人分类（与安卓端同模型同模板）
-StyleClassifier.java TTS 表演标签分类（7 类情感 + 强弱 + 快慢，ONNX int8）
+StyleClassifier.java TTS 表演标签分类（7 类情感 + 强弱 + 快慢，ONNX int8，宽上下文 wide7）
 ModelAnnotation.java 页面模型标注数据结构（上角标文本/锚点/颜色类别）
 BertTokenizer.java  中文 BERT 分词（逐字 + 英文数字成词）
 Ui.java            扁平按钮、输入框、深色滚动条

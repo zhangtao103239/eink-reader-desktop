@@ -357,10 +357,11 @@ final class TtsPlayer {
             if (annots != null || styleTags) {
                 StyleClassifier sc = StyleClassifier.get();
                 if (sc != null) {
+                    // 宽上下文（与宽上下文训练数据一致：前文/后文各约 255 字）
                     sr = sc.classify(u.dialogue,
-                            neighborContext(split, ui, -1),
+                            styleBefore(text, u),
                             u.text,
-                            neighborContext(split, ui, 1));
+                            styleAfter(text, u));
                 }
             }
             if (styleTags && sr != null) u.styleTag = renderStyleTag(sr);
@@ -491,7 +492,29 @@ final class TtsPlayer {
         return sr.emotion + confStr(sr.emotionConf) + " " + sr.intensity + " " + sr.pace;
     }
 
-    /** 取当前小段前后相邻小段作为表演模型上下文（最多各 2 段） */
+    /** 表演模型用的前后上下文（宽上下文训练：单侧约 255 字，换行归一成空格） */
+    private static final int STYLE_CTX_CHARS = 255;
+
+    private static String styleBefore(String text, Unit u) {
+        if (text == null || u == null) return "";
+        int start = Math.max(0, Math.min(u.start, text.length()));
+        int a = Math.max(0, start - STYLE_CTX_CHARS);
+        return normalizeCtx(text.substring(a, start));
+    }
+
+    private static String styleAfter(String text, Unit u) {
+        if (text == null || u == null) return "";
+        int end = Math.min(text.length(), u.start + u.text.length());
+        int b = Math.min(text.length(), end + STYLE_CTX_CHARS);
+        return normalizeCtx(text.substring(end, b));
+    }
+
+    private static String normalizeCtx(String s) {
+        if (s == null) return "";
+        return s.replace('\r', ' ').replace('\n', ' ').replace('\u3000', ' ').trim();
+    }
+
+    /** 取当前小段前后相邻小段作为旧版表演模型上下文（MiniRBT 短上下文，保留兼容） */
     private static String neighborContext(List<Unit> units, int idx, int dir) {
         StringBuilder sb = new StringBuilder();
         int count = 0;
