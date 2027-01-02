@@ -351,10 +351,23 @@ final class TtsPlayer {
                 split.add(u);
             }
         }
+        QwenJointClassifier qj = QwenJointClassifier.tryLoad();
         for (int ui = 0; ui < split.size(); ui++) {
             Unit u = split.get(ui);
             StyleClassifier.Result sr = null;
-            if (annots != null || styleTags) {
+            QwenJointClassifier.Result jr = null;
+            if (qj != null) {
+                // 联合模型：一次 forward 出音色 + 表演
+                jr = qj.classifyBoth(
+                        QwenJointClassifier.buildVoiceInput(voiceContext(text, u), u.text),
+                        u.dialogue, styleBefore(text, u), u.text, styleAfter(text, u));
+                if (jr != null) {
+                    sr = new StyleClassifier.Result();
+                    sr.emotion = jr.emotion; sr.emotionConf = jr.emotionConf;
+                    sr.intensity = jr.intensity; sr.intensityConf = jr.intensityConf;
+                    sr.pace = jr.pace; sr.paceConf = jr.paceConf;
+                }
+            } else if (annots != null || styleTags) {
                 StyleClassifier sc = StyleClassifier.get();
                 if (sc != null) {
                     // 宽上下文（与宽上下文训练数据一致：前文/后文各约 255 字）
@@ -374,7 +387,17 @@ final class TtsPlayer {
             }
             String para = paragraphAround(text, u);
             String cueCtx = cueContext(text, u);
-            VoiceClassifier.Result r = vc == null ? null : vc.classify(voiceContext(text, u), u.text);
+            VoiceClassifier.Result r;
+            if (jr != null) {
+                r = new VoiceClassifier.Result();
+                r.quoteClass = jr.quoteClass; r.qcConf = jr.qcConf;
+                r.gender = jr.gender; r.genderConf = jr.genderConf;
+                r.age = jr.age; r.ageConf = jr.ageConf;
+                r.label = jr.label;
+                r.conf = jr.conf;
+            } else {
+                r = vc == null ? null : vc.classify(voiceContext(text, u), u.text);
+            }
             String speaker = speakerKey(para, u.text);
             String cached = (speaker != null && voiceCache != null) ? voiceCache.get(speaker) : null;
             if (r == null) {

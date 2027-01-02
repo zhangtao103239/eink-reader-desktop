@@ -37,6 +37,8 @@ final class StyleClassifier {
     private static StyleClassifier inst;
 
     private StyleClassifier() throws Exception {
+        // Qwen 联合模型（7 头，音色+表演）优先：只要能加载，就用它走表演头
+        if (QwenJointClassifier.tryLoad() != null) { qwen = null; tok = null; env = null; session = null; return; }
         qwen = QwenStyleClassifier.tryLoad();
         if (qwen != null) {
             tok = null; env = null; session = null;
